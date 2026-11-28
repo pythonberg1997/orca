@@ -30,10 +30,7 @@ function outputText(update: ToolCallUpdate): string | undefined {
   if (text?.length) {
     return text.join('\n')
   }
-  if (update.rawOutput === undefined) {
-    return undefined
-  }
-  if (typeof update.rawOutput === 'string') {
+  if (update.rawOutput === undefined || typeof update.rawOutput === 'string') {
     return update.rawOutput
   }
   const streams = rawStreamsSchema.safeParse(update.rawOutput)
@@ -53,6 +50,8 @@ export class AcpToolTimeline {
   private readonly tools = new Map<string, ToolSnapshot>()
   // Closing updates may omit fields; only their running journal copies are previews.
   private readonly whole = new Map<string, { input?: unknown; output?: string }>()
+  /** Running calls whose start a cut replay lost; their saved rows keep what updates omit. */
+  private readonly unseen = new Set<string>()
   // Kept after the task settles: its row is still Orca's inference, and settled reports latch.
   private readonly backgrounded = new BoundedMap<string, AcpBackgroundTaskUpdate | true>({
     maxEntries: 128
@@ -66,9 +65,7 @@ export class AcpToolTimeline {
 
   constructor(private readonly owners: AcpItemOwnership) {}
 
-  skipImageStore(): void {
-    this.storeImages = false
-  }
+  skipImageStore = (): void => void (this.storeImages = false)
 
   /** Close the turn's running calls as launched; each continues as a background task. The call
    *  row reads completed because the call itself returned (agy answers it with "running as a
@@ -109,6 +106,13 @@ export class AcpToolTimeline {
     return { events, tasks }
   }
 
+  /** A task an earlier app made of a call, still running: the call's updates report it again. */
+  restateBackgrounded(task: { taskId: string; parentToolUseId?: string }): void {
+    if (task.parentToolUseId === task.taskId && !this.backgrounded.has(task.taskId)) {
+      this.backgrounded.set(task.taskId, true)
+    }
+  }
+
   /** Mark a backgrounded tool call as confirmed by provider metadata (and optionally latch its settled outcome). */
   confirmBackground(toolCallId: string, settled?: AcpBackgroundTaskUpdate): void {
     this.confirmedBackground.set(toolCallId, true)
@@ -124,9 +128,8 @@ export class AcpToolTimeline {
   }
 
   /** Orca inferred this task from a call still running at its turn's end. */
-  backgrounds(toolCallId: string): boolean {
-    return this.backgrounded.has(toolCallId) && !this.confirmedBackground.has(toolCallId)
-  }
+  backgrounds = (toolCallId: string): boolean =>
+    this.backgrounded.has(toolCallId) && !this.confirmedBackground.has(toolCallId)
 
   /** The call belongs to a turn that already ended. */
   ended(toolCallId: string): boolean {
@@ -259,12 +262,21 @@ export class AcpToolTimeline {
     } else {
       this.tools.delete(update.toolCallId)
     }
+    // A call this run never saw start (a cut replay; its row is saved): every update keeps that row.
+    if (!previous && 'sessionUpdate' in raw && raw.sessionUpdate === 'tool_call_update') {
+      this.unseen.add(update.toolCallId)
+    }
+    const unseen = this.unseen.has(update.toolCallId)
+    if (state !== 'running') {
+      this.unseen.delete(update.toolCallId)
+    }
     const events: ProviderTimelineEvent[] = [
       {
         type: state === 'running' ? (previous ? 'item.update' : 'item.open') : 'item.close',
         item: `tool:${update.toolCallId}`,
         body,
-        join
+        join,
+        ...(unseen ? { keepsSavedCall: true as const } : {})
       }
     ]
     for (const content of update.content ?? []) {
@@ -296,24 +308,20 @@ export class AcpToolTimeline {
     return events
   }
 
-  running(turn: string): boolean {
-    for (const snapshot of this.tools.values()) {
-      if (snapshot.turn === turn) {
-        return true
-      }
-    }
-    return false
-  }
+  running = (turn: string): boolean => [...this.tools.values()].some((s) => s.turn === turn)
 
-  turn(toolCallId: string): string | undefined {
-    return this.tools.get(toolCallId)?.turn ?? this.owners.get(`tool:${toolCallId}`)?.turn
-  }
+  runningIds = (turn: string): string[] =>
+    [...this.tools].filter(([, snapshot]) => snapshot.turn === turn).map(([id]) => id)
+
+  turn = (toolCallId: string): string | undefined =>
+    this.tools.get(toolCallId)?.turn ?? this.owners.get(`tool:${toolCallId}`)?.turn
 
   end(turn: string): void {
     for (const key of this.owners.keys(turn)) {
       if (key.startsWith('tool:')) {
         this.tools.delete(key.slice(5))
         this.whole.delete(key.slice(5))
+        this.unseen.delete(key.slice(5))
         this.endedCalls.set(key.slice(5), true)
       }
     }
@@ -322,6 +330,7 @@ export class AcpToolTimeline {
   dispose(): void {
     this.tools.clear()
     this.whole.clear()
+    this.unseen.clear()
     this.backgrounded.clear()
     this.confirmedBackground.clear()
     this.endedCalls.clear()

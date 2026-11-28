@@ -14,10 +14,8 @@ import type { ProviderTimelineSink } from '../../native-chat/agent-session-timel
 import type { StructuredAgentSessionCommandRun } from '../../native-chat/agent-session-wire/providers/structured-agent-session-adapter'
 import type { AcpChildStops, AcpDialect } from '../acp-dialects/acp-dialect'
 import { AcpTimelineTranslator } from '../timeline/acp-timeline-translator'
-import {
-  acpBackgroundTaskChildWork,
-  isAcpBackgroundTaskChildWorkEvent
-} from '../timeline/acp-background-task-child-work'
+import { isAcpBackgroundTaskChildWorkEvent } from '../timeline/acp-background-task-child-work'
+import { AcpLiveChildWork } from './acp-live-child-work'
 import type { AgentChildWorkEvidence } from '../../../shared/agent-status/child-work/agent-status-child-work-evidence'
 import {
   neverThrowingStructuredAgentSessionLogger,
@@ -47,6 +45,8 @@ export type AcpStructuredLaneDeps = {
   agent: string
   agentName: string
   generation: string
+  /** A relayed agent's requests are its process's: a reattach keeps their cards. */
+  requestGeneration?: string
   providerSessionId: string
   dialect: AcpDialect
   logger: StructuredAgentSessionLogger
@@ -58,6 +58,8 @@ export type AcpStructuredLaneDeps = {
   onChildWorkFailure?: (error: unknown) => void
   now?: () => number
   childStops?: () => AcpChildStops
+  /** An agent-started turn ended (quiet, Stop or a send): its messages stream no more. */
+  onAgentTurnEnded?: () => void
 }
 
 export class AcpStructuredLane {
@@ -69,6 +71,11 @@ export class AcpStructuredLane {
   private readonly requestIdentity: ReturnType<typeof createLegacyProviderTimelineIdentityScheme>
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   readonly agentTurn = new AcpAgentTurnQuiet(this, () => this.deps.now?.() ?? Date.now())
+  readonly agentTurnEnded = (): void => this.deps.onAgentTurnEnded?.()
+  private readonly children = new AcpLiveChildWork(
+    () => this.deps.childStops?.(),
+    (taskId) => this.translator.isSyntheticBackgroundTask(taskId)
+  )
   private failed = false
   private ended = false
   private disposed = false
@@ -84,13 +91,15 @@ export class AcpStructuredLane {
       sessionId: deps.providerSessionId,
       dialect: deps.dialect,
       agentName: deps.agentName,
-      onTextDropped: (drop) => this.reportTextDrop(drop)
+      onTextDropped: (drop) => this.reportTextDrop(drop),
+      numbersMessages: deps.requestGeneration !== undefined
     })
     this.assembler = createProviderTimelineAssembler({
       sink: deps.sink,
       sessionId: deps.sessionId,
       agent: deps.agent,
       generation: deps.generation,
+      ...(deps.requestGeneration ? { requestGeneration: deps.requestGeneration } : {}),
       namespace: deps.providerSessionId
     })
   }
@@ -250,15 +259,19 @@ export class AcpStructuredLane {
     this.turnWatchers.notify()
   }
 
-  private publishChildWork(event: ProviderTimelineEvent): void {
-    const evidence = acpBackgroundTaskChildWork(
-      event,
-      this.deps.now?.() ?? Date.now(),
-      this.deps.childStops?.().backgroundTasks === true,
-      this.translator.isSyntheticBackgroundTask
-    )
+  /** A background task's live state for the host's work view (also a restated one's, rowless). */
+  publishChildWork(event: ProviderTimelineEvent): void {
+    const evidence = this.children.tasks(event, this.deps.now?.() ?? Date.now())
     if (evidence.length > 0) {
       this.publishEvidence(evidence)
+    }
+  }
+
+  /** Stop support learned after children were published (a kept agent's late probe). */
+  restateChildStops(): void {
+    const restated = this.children.restated(this.deps.now?.() ?? Date.now())
+    if (restated.length > 0 && !this.ended && !this.disposed) {
+      this.publishEvidence(restated)
     }
   }
 
@@ -291,14 +304,7 @@ export class AcpStructuredLane {
   }
 
   private publishSubagentWork(evidence: AgentChildWorkEvidence[]): void {
-    const stoppable = this.deps.childStops?.().subagents === true
-    this.publishEvidence(
-      evidence.map((edge) =>
-        edge.type === 'live'
-          ? { ...edge, child: { ...edge.child, stoppable: stoppable && edge.child.stoppable } }
-          : edge
-      )
-    )
+    this.publishEvidence(this.children.subagents(evidence))
   }
 
   private publishEvidence(evidence: AgentChildWorkEvidence[]): void {
