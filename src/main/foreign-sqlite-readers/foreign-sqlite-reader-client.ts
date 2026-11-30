@@ -17,6 +17,11 @@ import type {
   ForeignSqliteReaderResponse
 } from './foreign-sqlite-reader-protocol'
 import {
+  openCodeGoStoredCredentialUnreadable,
+  parseOpenCodeGoStoredCredential,
+  type OpenCodeGoStoredCredentialRead
+} from './opencode-go-credential-result'
+import {
   openCodePromptFailureUnavailable,
   parseOpenCodePromptFailureResult,
   type OpenCodePromptFailureQuery,
@@ -30,7 +35,9 @@ const READ_TIMEOUT_MS: Record<ForeignSqliteReaderKind, number> = {
   cursorProfile: 10_000,
   openCodeBinderSessions: 60_000,
   openCodePromptFailure: 2_000,
-  antigravitySummaries: 10_000
+  antigravitySummaries: 10_000,
+  // Same WAL-rebuild margin as Cursor; the usage poll waits on this read.
+  openCodeGoCredential: 10_000
 }
 // Keep workers alive across nearby reads without pinning an idle isolate permanently.
 const DEFAULT_IDLE_TEARDOWN_MS: Record<ForeignSqliteReaderKind, number> = {
@@ -38,7 +45,8 @@ const DEFAULT_IDLE_TEARDOWN_MS: Record<ForeignSqliteReaderKind, number> = {
   // Unchanged binder polls skip the worker via file stats, so 30s covers active bursts.
   openCodeBinderSessions: 30_000,
   openCodePromptFailure: 30_000,
-  antigravitySummaries: 30_000
+  antigravitySummaries: 30_000,
+  openCodeGoCredential: 30_000
 }
 const MAX_CONSECUTIVE_DEATHS = 2
 const MAX_QUEUED_READS = 8
@@ -142,6 +150,7 @@ export class ForeignSqliteReaderClient {
   private readonly cursorProfile: ForeignSqliteReaderLane<CursorDesktopProfileReadResult>
   private readonly openCodeBinderSessions: ForeignSqliteReaderLane<BinderSessionRow[]>
   private readonly openCodePromptFailure: ForeignSqliteReaderLane<OpenCodePromptFailureResult>
+  private readonly openCodeGoCredential: ForeignSqliteReaderLane<OpenCodeGoStoredCredentialRead>
 
   constructor(options: {
     workerFactory: WorkerThreadFactory
@@ -172,6 +181,13 @@ export class ForeignSqliteReaderClient {
       parseOpenCodePromptFailureResult,
       openCodePromptFailureUnavailable,
       { ...settings('openCodePromptFailure'), deadlineIncludesQueue: true }
+    )
+    // A failed read must stay distinct from absence: it withholds OPENCODE_API_KEY.
+    this.openCodeGoCredential = new ForeignSqliteReaderLane(
+      'openCodeGoCredential',
+      parseOpenCodeGoStoredCredential,
+      openCodeGoStoredCredentialUnreadable,
+      settings('openCodeGoCredential')
     )
   }
 
@@ -205,6 +221,15 @@ export class ForeignSqliteReaderClient {
     this.cursorProfile.dispose()
     this.openCodeBinderSessions.dispose()
     this.openCodePromptFailure.dispose()
+    this.openCodeGoCredential.dispose()
+  }
+
+  readOpenCodeGoCredential(dbPath: string): Promise<OpenCodeGoStoredCredentialRead> {
+    return this.openCodeGoCredential.read(dbPath, (id) => ({
+      id,
+      kind: 'openCodeGoCredential',
+      dbPath
+    }))
   }
 
   readOpenCodePromptFailure(

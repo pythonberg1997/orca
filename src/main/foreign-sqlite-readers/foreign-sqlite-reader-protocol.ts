@@ -27,11 +27,18 @@ type AntigravitySummariesRequest = {
   dbPath: string
 }
 
+type OpenCodeGoCredentialRequest = {
+  id: number
+  kind: 'openCodeGoCredential'
+  dbPath: string
+}
+
 export type ForeignSqliteReaderRequest =
   | CursorProfileRequest
   | OpenCodeBinderSessionsRequest
   | OpenCodePromptFailureRequest
   | AntigravitySummariesRequest
+  | OpenCodeGoCredentialRequest
 
 export type ForeignSqliteReaderKind = ForeignSqliteReaderRequest['kind']
 
