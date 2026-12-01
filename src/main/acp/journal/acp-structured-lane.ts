@@ -158,7 +158,7 @@ export class AcpStructuredLane {
       ...(publish ? [{ type: 'ownership.publish' as const, publish }] : [])
     )
     this.drain()
-    this.agentTurn.restart()
+    this.agentTurn.observe(events)
     this.observer?.onApplied(events)
   }
 

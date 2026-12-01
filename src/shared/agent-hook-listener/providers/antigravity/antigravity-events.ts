@@ -4,17 +4,25 @@ import {
 } from '../../../agent-status/contracts/agent-status-types'
 import { readFirstString } from '../../interactive-tool'
 import type { HookListenerState } from '../../listener-state'
+import type { AntigravityTranscriptOrigin } from '../../pane-provider-session'
 import { resolvePrompt, resolveToolState } from '../../prompt-fields'
 import { extractToolFields, isNewTurnEvent } from '../../provider-event-routing'
 import { readLastUserPromptFromTranscript } from '../../transcript-lines'
 import { readAntigravityToolCall } from './antigravity-tool-fields'
-import { isAntigravityStopFailed, isAntigravityStopStillBusy } from './antigravity-event-rules'
+import {
+  isAntigravityStopCanceled,
+  isAntigravityStopFailed,
+  isAntigravityStopStillBusy,
+  isAntigravitySwarmWaitTool
+} from './antigravity-event-rules'
+import { trackAntigravityBackgroundCommand } from './antigravity-background-work'
 import {
   activeAntigravitySubagents,
+  antigravityChildWork,
+  type AntigravityPaneChildWork,
   isAntigravityFeedbackTool,
   isAntigravityStepEvent,
   normalizeAntigravityChildSubagentEvent,
-  trackAntigravityBackgroundCommand,
   trackAntigravityParentSubagentTools
 } from './antigravity-subagent-work'
 
@@ -29,12 +37,54 @@ function clearAntigravityChildWork(state: HookListenerState, paneKey: string): v
   }
 }
 
+function isAntigravityChildConversationHook(
+  hookPayload: Record<string, unknown>,
+  conversationId: string | undefined,
+  knownRootId: string | undefined,
+  existingWork: AntigravityPaneChildWork | undefined,
+  transcriptOrigin: AntigravityTranscriptOrigin
+): boolean {
+  const parentConversationId = readFirstString(hookPayload, [
+    'parentConversationId',
+    'parent_conversation_id'
+  ])
+  if (parentConversationId && parentConversationId !== conversationId) {
+    return true
+  }
+  const rootConversationId = readFirstString(hookPayload, [
+    'rootConversationId',
+    'root_conversation_id'
+  ])
+  if (rootConversationId && conversationId && rootConversationId !== conversationId) {
+    return true
+  }
+  if (conversationId && existingWork?.openSubagents?.has(conversationId)) {
+    return true
+  }
+  if (knownRootId && conversationId && conversationId === knownRootId) {
+    return false
+  }
+  if (transcriptOrigin === 'child') {
+    return true
+  }
+  if (transcriptOrigin === 'root') {
+    return false
+  }
+  return Boolean(
+    knownRootId &&
+    conversationId &&
+    conversationId !== knownRootId &&
+    !readFirstString(hookPayload, ['lastUserInput'])
+  )
+}
+
 export function normalizeAntigravityEvent(
   state: HookListenerState,
   eventName: unknown,
   promptText: string,
   paneKey: string,
-  hookPayload: Record<string, unknown>
+  hookPayload: Record<string, unknown>,
+  transcriptOrigin: AntigravityTranscriptOrigin = 'unknown'
 ): ParsedAgentStatusPayload | null {
   const now = Date.now()
   const transcriptPath = readFirstString(hookPayload, ['transcriptPath', 'transcript_path'])
@@ -45,10 +95,21 @@ export function normalizeAntigravityEvent(
   }
   const hasUserInput = Boolean(readFirstString(hookPayload, ['lastUserInput']))
   const existingWork = state.antigravityChildWorkByPaneKey.get(paneKey)
-  const subagentParent = existingWork?.subagentParent
-  if (subagentParent && conversationId && conversationId !== subagentParent) {
-    // Subagents run inside the parent agy under their own conversationId and never carry user input.
-    if (!hasUserInput) {
+  const lastStatus = state.lastStatusByPaneKey.get(paneKey)
+  const knownRootId =
+    existingWork?.subagentParent ??
+    (lastStatus?.payload.agentType === 'antigravity' ? lastStatus.providerSession?.id : undefined)
+
+  if (
+    isAntigravityChildConversationHook(
+      hookPayload,
+      conversationId,
+      knownRootId,
+      existingWork,
+      transcriptOrigin
+    )
+  ) {
+    if (existingWork?.subagentParent && conversationId) {
       return normalizeAntigravityChildSubagentEvent(
         state,
         existingWork,
@@ -59,16 +120,30 @@ export function normalizeAntigravityEvent(
         now
       )
     }
+    return null
+  }
+  if (
+    existingWork?.subagentParent &&
+    conversationId &&
+    conversationId !== existingWork.subagentParent
+  ) {
     clearAntigravityChildWork(state, paneKey)
   }
   const latestEntry = state.antigravityChildWorkByPaneKey.get(paneKey)
-  // The parent's busy Stop may land after its last subagent's; only other parent work reopens the run.
-  if (latestEntry && !(eventName === 'Stop' && isAntigravityStopStillBusy(hookPayload))) {
+  // The parent's busy or swarm_wait Stop may land after its last subagent's; only other parent work reopens the run.
+  if (
+    latestEntry &&
+    !(
+      eventName === 'Stop' &&
+      (isAntigravityStopStillBusy(hookPayload) || latestEntry.swarmWaitParked === true)
+    )
+  ) {
     delete latestEntry.helpersIdleAt
   }
   if (eventName === 'PreInvocation') {
     if (latestEntry) {
       delete latestEntry.completedTranscript
+      delete latestEntry.swarmWaitParked
     }
   } else if (
     transcriptPath &&
@@ -82,32 +157,65 @@ export function normalizeAntigravityEvent(
   const toolCall = readAntigravityToolCall(hookPayload)
   const stepIdx = hookPayload.stepIdx
   const hasToolError = typeof hookPayload.error === 'string' && hookPayload.error.trim().length > 0
+  const isRootOrigin = hasUserInput || transcriptOrigin === 'root'
   trackAntigravityParentSubagentTools(
     state,
     paneKey,
     eventName,
     conversationId,
-    hasUserInput,
+    isRootOrigin,
     stepIdx,
     toolCall,
     hasToolError,
     now
   )
-  trackAntigravityBackgroundCommand(state, paneKey, eventName, conversationId, stepIdx, toolCall)
+  if (isAntigravitySwarmWaitTool(toolCall.toolName)) {
+    if (eventName === 'PreToolUse') {
+      antigravityChildWork(state, paneKey).swarmWaitParked = true
+    } else if (eventName === 'PostToolUse') {
+      const work = antigravityChildWork(state, paneKey)
+      // A failed or invalid swarm_wait lets the turn continue instead of parking on Stop.
+      if (hasToolError) {
+        delete work.swarmWaitParked
+      } else {
+        work.swarmWaitParked = true
+      }
+    }
+  }
+  trackAntigravityBackgroundCommand(
+    state,
+    paneKey,
+    eventName,
+    conversationId,
+    stepIdx,
+    toolCall,
+    antigravityChildWork
+  )
 
   const stopStillBusy = eventName === 'Stop' && isAntigravityStopStillBusy(hookPayload)
-  // agy ends the parent's turn with fullyIdle=false while its helpers run; they hold the pane open.
   const childWork = state.antigravityChildWorkByPaneKey.get(paneKey)
-  if (stopStillBusy && childWork) {
+  // swarm_wait ends the coordinator's turn via TERMINAL_CUSTOM_HOOK while waiting for swarm posts;
+  // it can report fullyIdle=true even though the swarm is not finished.
+  const stopParkedBySwarmWait =
+    eventName === 'Stop' &&
+    childWork?.swarmWaitParked === true &&
+    !isAntigravityStopFailed(hookPayload) &&
+    !isAntigravityStopCanceled(hookPayload)
+  const stopContinuesRun = stopStillBusy || stopParkedBySwarmWait
+  if (stopContinuesRun && childWork) {
     childWork.parentStoppedAt ??= now
   } else if (childWork && isAntigravityStepEvent(eventName)) {
     childWork.parentStoppedAt = undefined
   }
+  // agy ends the parent's turn with fullyIdle=false while its helpers run, or on swarm_wait while
+  // parked for swarm posts; either way helpers hold the pane open.
   const heldOpenByHelpers =
-    stopStillBusy &&
-    ((childWork?.subagents?.size ?? 0) > 0 ||
-      (childWork?.openSubagents?.size ?? 0) > 0 ||
-      childWork?.helpersIdleAt !== undefined)
+    stopParkedBySwarmWait ||
+    (stopStillBusy &&
+      ((childWork?.subagents?.size ?? 0) > 0 ||
+        (childWork?.openSubagents?.size ?? 0) > 0 ||
+        childWork?.helpersIdleAt !== undefined ||
+        childWork?.subagentParent !== undefined))
   // A backgrounded command holds it the same way, as monitoring so silence can still bound it.
   const heldOpenByCommands =
     stopStillBusy && !heldOpenByHelpers && (childWork?.commands?.size ?? 0) > 0
@@ -115,7 +223,7 @@ export function normalizeAntigravityEvent(
     eventName === 'PreToolUse' && isAntigravityFeedbackTool(toolCall.toolName)
       ? 'waiting'
       : eventName === 'Stop'
-        ? stopStillBusy
+        ? stopContinuesRun
           ? 'working'
           : 'done'
         : isAntigravityStepEvent(eventName)
@@ -135,7 +243,7 @@ export function normalizeAntigravityEvent(
   const snapshot = resolveToolState(
     state,
     paneKey,
-    extractToolFields('antigravity', eventName, hookPayload),
+    stopContinuesRun ? {} : extractToolFields('antigravity', eventName, hookPayload),
     { resetOnNewTurn: resetsTurn }
   )
 
@@ -162,8 +270,8 @@ export function normalizeAntigravityEvent(
           }
         : undefined
   })
-  // Stop between tools can report fullyIdle=false; only an idle Stop is terminal.
-  if (eventName === 'Stop' && !stopStillBusy) {
+  // Stop between tools or after swarm_wait keeps the run open; only a non-parked idle Stop is terminal.
+  if (eventName === 'Stop' && !stopContinuesRun) {
     if (transcriptPath) {
       state.antigravityChildWorkByPaneKey.set(paneKey, { completedTranscript: transcriptPath })
     } else {
