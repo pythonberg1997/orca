@@ -13,6 +13,7 @@ import {
   GENERIC_ACP_DIALECT,
   type AcpBackgroundTaskUpdate,
   type AcpDialect,
+  type AcpPromptCancel,
   type AcpTurnEnding
 } from '../acp-dialects/acp-dialect'
 import type { AcpAgentError } from '../transport/acp-errors'
@@ -119,14 +120,10 @@ export class AcpTimelineTranslator {
     clientMessageId: string,
     { stopReason, _meta }: PromptResponse,
     at: number,
-    cancelRequested = false
+    cancel?: AcpPromptCancel
   ): ProviderTimelineEvent[] {
-    return this.finishPrompt(clientMessageId, {
-      stopReason,
-      at,
-      hookBlock: this.dialect.hookBlock?.(_meta),
-      cancelRequested
-    })
+    const ending = { stopReason, at, hookBlock: this.dialect.hookBlock?.(_meta), cancel }
+    return this.finishPrompt(clientMessageId, ending)
   }
 
   /** Only agent-authored failures supply diagnostic text; connection loss is handled separately. */

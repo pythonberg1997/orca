@@ -368,7 +368,10 @@ export function WorktreeCardStatusSlot({
               )
             ) : showsUnreadBell ? (
               <>
-                <FilledBellIcon className="size-[13px] text-unread-bell drop-shadow-sm" />
+                <FilledBellIcon
+                  className="size-[13px] text-unread-bell drop-shadow-sm"
+                  data-status-glyph-ink="bell"
+                />
                 {hasHeldBrowserPrompt ? classicAlertDot : null}
               </>
             ) : showStatus ? (

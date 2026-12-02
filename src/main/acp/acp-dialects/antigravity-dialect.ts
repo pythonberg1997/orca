@@ -8,14 +8,8 @@ import {
   acpFormElicitationPresentation
 } from '../requests/acp-form-elicitation'
 import { acpPermissionPresentation } from '../requests/acp-timeline-requests'
-import type { ModelInfo, ToolCallUpdate } from '../generated/acp-protocol.generated'
-import type { StructuredAgentListedSelection } from '../../native-chat/agent-session-wire/providers/structured-agent-definition'
-import {
-  pendingAcpResolution,
-  type AcpAdvertisedEfforts,
-  type AcpDialect,
-  type AcpRequestPresentation
-} from './acp-dialect'
+import type { ToolCallUpdate } from '../generated/acp-protocol.generated'
+import { pendingAcpResolution, type AcpDialect, type AcpRequestPresentation } from './acp-dialect'
 import { antigravityCompactionReply } from './antigravity-compaction'
 import { acpReplyNoticeFailure } from './acp-reply-notice-failure'
 import {
@@ -24,12 +18,15 @@ import {
   isAntigravityPlaceholderModel,
   isAntigravityUnknownPlaceholderModelError
 } from './antigravity-executor-error'
-import { antigravityQuotaFailure, isAntigravityQuotaNotice } from './antigravity-quota-notice'
 import {
-  ANTIGRAVITY_EFFORT_LEVELS,
-  ANTIGRAVITY_LEVEL_SUFFIX
-} from '../../../shared/agent-session/options/catalog-providers/agent-session-option-catalog-antigravity'
+  antigravityFamilyEfforts,
+  antigravityListedFamilySelection,
+  antigravityModelChoices
+} from './antigravity-model-selection'
+import { antigravityQuotaFailure, isAntigravityQuotaNotice } from './antigravity-quota-notice'
 import { antigravityNotification, antigravityToolSubagents } from './antigravity-subagents'
+
+export { antigravityListedFamilySelection, antigravityModelChoices }
 
 // The server's question forms open with only a count; each field's title is the real question.
 const QUESTION_FORM_MESSAGE = /^The agent has (?:a question|\d+ questions)\.$/
@@ -163,6 +160,17 @@ const isPoisonedModelError = (error: Error): boolean =>
   (error instanceof AcpAgentError &&
     isAntigravityUnknownPlaceholderModelError(acpErrorDataWords(error.data)))
 
+const isCorruptedThoughtSignature = (text: string): boolean =>
+  text.includes('Corrupted thought signature') &&
+  /\b(?:INVALID_ARGUMENT|code 400|Error 400)\b/.test(text)
+
+const isCorruptedThoughtSignatureError = (error: Error): boolean =>
+  isCorruptedThoughtSignature(
+    error instanceof AcpAgentError
+      ? `${error.message}\n${acpErrorDataWords(error.data) ?? ''}\ncode ${error.code}`
+      : error.message
+  )
+
 function promptErrorDetail(error: AcpAgentError): string | undefined {
   if (isPoisonedModelError(error)) {
     return ANTIGRAVITY_POISONED_MODEL_MESSAGE
@@ -194,7 +202,14 @@ const REBUILD_FAILED = 'Failed to rebuild agent: '
 
 const FAILURE_NOTICE = {
   // Trimmed, so no trailing `\s*` follows `[^\n]*`: that pair backtracks quadratically on spaces.
-  test: (text: string) => TURN_FAILURE_NOTICE.test(text.trim()) || isAntigravityQuotaNotice(text)
+  test: (text: string) => {
+    const notice = text.trim()
+    return (
+      TURN_FAILURE_NOTICE.test(notice) ||
+      isAntigravityQuotaNotice(notice) ||
+      (notice.startsWith('\u26a0 ') && isCorruptedThoughtSignature(notice))
+    )
+  }
 }
 
 // Google's sentence for an API error; a quota notice is a usage limit, reset read as observed.
@@ -204,71 +219,6 @@ function noticeFailure(notice: string, at: number) {
   return quota
     ? { ...(words ?? { failureDetail: notice.replace(/^\u26a0\s*/, '') }), ...quota }
     : words
-}
-
-// Model options list families; availableModels lists each level as "<family>-<level>".
-function familyEfforts(
-  family: string,
-  models: readonly ModelInfo[]
-): AcpAdvertisedEfforts | undefined {
-  const efforts = ANTIGRAVITY_EFFORT_LEVELS.flatMap((value) => {
-    const variant = models.find((model) => model.modelId === `${family}-${value}`)
-    return variant ? [{ value, label: /\(([^()]+)\)$/.exec(variant.name)?.[1] ?? value }] : []
-  })
-  if (efforts.length === 0) {
-    return undefined
-  }
-  const prefix = `${family}-`
-  const defaultEffort = models
-    .map((model) => (model.modelId.startsWith(prefix) ? model.modelId.slice(prefix.length) : ''))
-    .find((suffix) => efforts.some((choice) => choice.value === suffix))
-  return {
-    efforts,
-    ...(defaultEffort ? { defaultEffort, declaredDefaultEffort: defaultEffort } : {})
-  }
-}
-
-/** The model choices a chat offers: a family for levels listed as "<family>-<level>" (two or
- *  more, and the family isn't a model itself), every other model on its own. */
-export function antigravityModelChoices(
-  models: readonly Pick<ModelInfo, 'modelId' | 'name'>[]
-): { id: string; label: string }[] {
-  const ids = new Set(models.map((model) => model.modelId))
-  const levels = new Map<string, number>()
-  for (const model of models) {
-    const family = ANTIGRAVITY_LEVEL_SUFFIX.exec(model.modelId)?.[1]
-    if (family && !ids.has(family)) {
-      levels.set(family, (levels.get(family) ?? 0) + 1)
-    }
-  }
-  const choices = new Map<string, string>()
-  for (const model of models) {
-    const family = ANTIGRAVITY_LEVEL_SUFFIX.exec(model.modelId)?.[1]
-    if (family && (levels.get(family) ?? 0) > 1) {
-      if (!choices.has(family)) {
-        choices.set(family, model.name.replace(/\s*\([^()]+\)$/, ''))
-      }
-    } else {
-      choices.set(model.modelId, model.name)
-    }
-  }
-  return [...choices].map(([id, label]) => ({ id, label }))
-}
-
-/** A level id as the family row and level a chat lists in its place; null when the listing names
- *  the id itself or the family does not offer that level and the requested effort. */
-export const antigravityListedFamilySelection: StructuredAgentListedSelection = (
-  options,
-  listed
-) => {
-  const [, family, level] = ANTIGRAVITY_LEVEL_SUFFIX.exec(options.model ?? '') ?? []
-  const offered = listed.find((model) => model.id === family)?.efforts.map(({ value }) => value)
-  const effort = options.effort ?? level
-  return offered?.includes(level) &&
-    offered.includes(effort) &&
-    !listed.some((model) => model.id === options.model)
-    ? { ...options, model: family, effort }
-    : null
 }
 
 // agy lists a user's own `goal` beside its built-in and marks neither, so any namesake withholds it.
@@ -288,7 +238,7 @@ export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   normalizeToolUpdate,
   // Standalone entries in availableModels have fixed or no thinking levels.
   modelEfforts: () => ({ efforts: [], declaredDefaultEffort: null }),
-  familyEfforts,
+  familyEfforts: antigravityFamilyEfforts,
   toolSubagents: antigravityToolSubagents,
   promptErrorDetail,
   sessionLost: (error, sessionId) => {
@@ -296,13 +246,18 @@ export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
     return (
       detail === `Session not found: ${sessionId}` ||
       detail?.startsWith(REBUILD_FAILED) === true ||
-      isPoisonedModelError(error)
+      isPoisonedModelError(error) ||
+      isCorruptedThoughtSignatureError(error)
     )
   },
   // A rebuild or poisoned-model error arrives as a reply notice, and the prompt then ends normally.
   sessionLostNotice: (notice) =>
-    notice.includes(REBUILD_FAILED) || isAntigravityUnknownPlaceholderModelError(notice),
-  replacesPoisonedSession: isPoisonedModelError,
+    notice.includes(REBUILD_FAILED) ||
+    isAntigravityUnknownPlaceholderModelError(notice) ||
+    isCorruptedThoughtSignature(notice),
+  replacesPoisonedSession: (error) =>
+    isPoisonedModelError(error) || isCorruptedThoughtSignatureError(error),
+  sessionLossNeedsResume: isCorruptedThoughtSignatureError,
   invalidOptionValue: (key, value) =>
     key === 'model' && isAntigravityPlaceholderModel(value)
       ? `Antigravity reported an internal model enum (${value}) instead of a model ID.`
