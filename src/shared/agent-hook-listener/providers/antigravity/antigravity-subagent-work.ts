@@ -27,6 +27,8 @@ type AntigravityPendingSpawn = {
 
 export type AntigravityPaneChildWork = {
   subagentParent?: string
+  /** True when subagentParent came only from a child's parentConversationId without a known root. */
+  subagentParentProvisional?: boolean
   parentStoppedAt?: number
   helpersIdleAt?: number
   commands?: Set<string>
@@ -112,7 +114,9 @@ export function trackAntigravityParentSubagentTools(
     (isAntigravityParentSubagentTool(toolCall.toolName) ||
       isAntigravitySwarmWaitTool(toolCall.toolName))
   ) {
-    antigravityChildWork(state, paneKey).subagentParent = conversationId
+    const work = antigravityChildWork(state, paneKey)
+    work.subagentParent = conversationId
+    delete work.subagentParentProvisional
   }
   const parsed = parseAntigravitySubagentToolInput(toolCall.toolName, toolCall.toolInputSource)
   if (!parsed) {

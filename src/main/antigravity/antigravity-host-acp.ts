@@ -17,6 +17,7 @@ import {
   compareAppVersions,
   isValidAppVersion
 } from '../../shared/app-lifecycle/identity/app-version'
+import type { AcpHostBackendInput } from '../acp/launch/acp-launch-contract'
 import { initializeAntigravityAcp } from './antigravity-acp-runtime-probe'
 
 /** The oldest agy shown to run a chat on a home it is given (`--gemini-dir`) and to ignore an
@@ -95,7 +96,8 @@ type HostCheck = {
   revalidating?: Promise<AntigravityHostAcpAnswer>
   version?: string
 }
-const checks = new Map<string, HostCheck>()
+const loginChecks = new Map<string, HostCheck>()
+const compatibilityChecks = new Map<string, HostCheck>()
 
 class IncompatibleHostAcp extends Error {}
 
@@ -121,7 +123,7 @@ function answersChanged(): void {
 
 /** After agy's login changes, the next check asks again instead of trusting the last answer. */
 export function forgetAntigravityHostAcpChecks(): void {
-  checks.clear()
+  loginChecks.clear()
   latestAsked = null
   answersChanged()
 }
@@ -145,24 +147,26 @@ export function onAntigravityHostAcpAnswersChanged(listener: () => void): () => 
   return () => answerListeners.delete(listener)
 }
 
+type ProbeInput = Pick<
+  AcpHostBackendInput,
+  'command' | 'env' | 'envToDelete' | 'homePath' | 'stateDirectory'
+>
+
 function createHostAcpCheck(
-  command: string,
+  { command, env, envToDelete, homePath, stateDirectory }: ProbeInput,
   identity: string,
-  env: Record<string, string>,
-  envToDelete: string[],
-  now: () => number,
   sessions: boolean
 ): HostCheck {
   let answered = false
   const check: HostCheck = {
     identity,
-    retryAt: now() + RECHECK_MS,
+    retryAt: Date.now() + RECHECK_MS,
     answer: Promise.resolve('unanswered')
   }
   check.answer = initializeAntigravityAcp(
-    () => ({ command, args: ['acp', AGY_SKIP_PERMISSIONS_FLAG], env, envToDelete }),
+    { command, env, envToDelete, args: ['acp', AGY_SKIP_PERMISSIONS_FLAG] },
     PROBE_TIMEOUT_MS,
-    undefined,
+    { stateDirectory, sourceHome: sessions ? join(homePath, AGY_HOME_FOLDER) : undefined },
     async (connection, initialized, folder) => {
       answered = true
       if (!isCompatibleAntigravityHostAcp(initialized)) {
@@ -181,7 +185,7 @@ function createHostAcpCheck(
       check.timedOut = false
       if (sessions) {
         check.version = initialized.agentInfo?.version
-        check.retryAt = now() + RECHECK_MS
+        check.retryAt = Date.now() + RECHECK_MS
       } else {
         // Compatibility changes only with the binary, whose identity keys this check.
         check.retryAt = undefined
@@ -192,7 +196,7 @@ function createHostAcpCheck(
       check.ready = false
       if (error instanceof AcpAgentError && error.code === ACP_AUTH_REQUIRED_CODE) {
         check.timedOut = false
-        check.retryAt = now() + RECHECK_MS
+        check.retryAt = Date.now() + RECHECK_MS
         return 'signedOut'
       }
       // An exit before initialize answers is a binary rejecting the launch flag, not a lapse.
@@ -205,62 +209,29 @@ function createHostAcpCheck(
         return 'incompatible'
       }
       check.timedOut = isHostAcpProbeTimeout(error)
-      check.retryAt = now() + FAILURE_RECHECK_MS
+      check.retryAt = Date.now() + FAILURE_RECHECK_MS
       return 'unanswered'
     }
   )
   return check
 }
 
-/** Whether `command acp` initializes as a compatible server that serves session requests. */
-export async function antigravityHostAcpReady(
-  command: string,
-  env: Record<string, string>,
-  envToDelete: string[],
-  now = Date.now
-): Promise<boolean> {
-  return (await checkAntigravityHostAcp(command, env, envToDelete, now)) === 'ready'
-}
-
-/** One check answers every question about `command acp`. An incompatible binary is not asked
- *  again; a sign-in can land or lapse and a hung agy recover, so other answers are rechecked. */
-export function checkAntigravityHostAcp(
-  command: string,
-  env: Record<string, string>,
-  envToDelete: string[],
-  now: () => number = Date.now
+/** Readiness needs a session request; compatibility alone never reads the account's login. */
+export async function checkAntigravityHostAcp(
+  input: ProbeInput,
+  { sessions, start = true }: { sessions: boolean; start?: boolean }
 ): Promise<AntigravityHostAcpAnswer> {
-  return askAntigravityHostAcp(command, env, envToDelete, now, true)
-}
-
-/** Whether `command acp` is a compatible server, asked without a session request, which would make
- *  agy read its login: `ready` here means compatible, signed in or not. */
-export function checkAntigravityHostAcpCompatible(
-  command: string,
-  env: Record<string, string>,
-  envToDelete: string[],
-  { start }: { start: boolean }
-): Promise<AntigravityHostAcpAnswer> {
-  return askAntigravityHostAcp(command, env, envToDelete, Date.now, false, start)
-}
-
-async function askAntigravityHostAcp(
-  command: string,
-  env: Record<string, string>,
-  envToDelete: string[],
-  now: () => number,
-  sessions: boolean,
-  start = true
-): Promise<AntigravityHostAcpAnswer> {
+  const { command, homePath } = input
   const stats = await stat(command).catch(() => null)
   if (!stats?.isFile()) {
     return 'unanswered'
   }
   const identity = `${stats.size}:${stats.mtimeMs}`
-  const key = sessions ? command : `${command}\u0000initialize`
+  const key = sessions ? `${command}\u0000${homePath}` : command
+  const checks = sessions ? loginChecks : compatibilityChecks
   const cached = checks.get(key)
   if (cached?.identity === identity) {
-    if (cached.retryAt === undefined || now() < cached.retryAt) {
+    if (cached.retryAt === undefined || Date.now() < cached.retryAt) {
       if (sessions) {
         latestAsked = cached
       }
@@ -269,7 +240,7 @@ async function askAntigravityHostAcp(
     // Revalidate previously proven servers in the background so session opens do not stall.
     if (sessions && cached.ready === true) {
       if (!cached.revalidating) {
-        const next = createHostAcpCheck(command, identity, env, envToDelete, now, sessions)
+        const next = createHostAcpCheck(input, identity, sessions)
         cached.revalidating = next.answer.then((after) => {
           if (checks.get(key) === cached) {
             if (after === 'ready' || !next.timedOut) {
@@ -282,7 +253,7 @@ async function askAntigravityHostAcp(
               }
             } else {
               // Keep a proven server available across a transient revalidation timeout.
-              cached.retryAt = now() + FAILURE_RECHECK_MS
+              cached.retryAt = Date.now() + FAILURE_RECHECK_MS
             }
           }
           cached.revalidating = undefined
@@ -297,7 +268,7 @@ async function askAntigravityHostAcp(
   if (!start) {
     return 'unanswered'
   }
-  const check = createHostAcpCheck(command, identity, env, envToDelete, now, sessions)
+  const check = createHostAcpCheck(input, identity, sessions)
   checks.set(key, check)
   if (sessions) {
     latestAsked = check

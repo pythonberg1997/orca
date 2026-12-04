@@ -32,10 +32,11 @@ import {
   type AgentLaunchSettings,
   type AgentLaunchSettingsMutation
 } from '../../../../shared/agent-launch/choices/agent-launch-settings'
-import { legacyLaunchTextUpdates } from '../../../../shared/agent-launch/choices/agent-launch-permission-updates'
 import { composeAgentLaunchProfile } from '../../../../shared/agent-launch/choices/tui-agent-launch-defaults'
 import { agentLaunchSettingsRollbackUpdates } from '../../terminal/launch/agent-launch-settings-rollback'
 import {
+  buildRuntimeClientSettingsPatch,
+  projectHostNotificationSettings,
   projectRuntimeClientSettingsUpdateReply,
   type RuntimeClientSettings,
   type RuntimeClientSettingsUpdate,
@@ -43,8 +44,6 @@ import {
 } from './runtime-client-settings-shape'
 import { normalizeNewTabMenuLayout } from '../../../../shared/new-tab-menu/new-tab-menu-layout'
 import { hostNativeChatDefaults } from '../../../../shared/native-chat/settings/native-chat-providers'
-import { getDefaultNotificationSettings } from '../../../../shared/notifications/notification-settings-defaults'
-import type { NotificationSettings } from '../../../../shared/notifications/notification-settings-types'
 import { projectSourceControlLaunchRecipes } from './runtime-client-source-control-ai-projection'
 import { projectHostOwnedSettings } from '../../../../shared/settings/host-owned-settings'
 
@@ -102,6 +101,8 @@ export class RuntimeClientSettingsController {
         : null,
       githubProjects: settings.githubProjects,
       experimentalNewWorktreeCardStyle: settings.experimentalNewWorktreeCardStyle === true,
+      experimentalWorktreeCardV2: settings.experimentalWorktreeCardV2 === true,
+      worktreeCardStyleInSettings: settings.worktreeCardStyleInSettings === true,
       worktreeCardDetailsRow: settings.worktreeCardDetailsRow !== false,
       compactWorktreeCards: settings.compactWorktreeCards === true,
       minimaxGroupId: settings.minimaxGroupId ?? '',
@@ -159,30 +160,9 @@ export class RuntimeClientSettingsController {
     }
     const beforeSettings = this.store.getSettings()
     const before = beforeSettings.agentStatusHooksEnabled !== false
-    const { agentDefaultArgs, agentDefaultEnv, hostNotifications, ...otherUpdates } = updates
     // Legacy clients can select an agent or a shell, but cannot select None.
     this.store.updateSettings(
-      {
-        ...otherUpdates,
-        ...(hostNotifications
-          ? {
-              notifications: {
-                ...(beforeSettings.notifications ?? getDefaultNotificationSettings()),
-                ...hostNotifications
-              }
-            }
-          : {}),
-        // An older client writes Arguments as it reads them, flag included.
-        ...(agentDefaultArgs !== undefined || agentDefaultEnv !== undefined
-          ? legacyLaunchTextUpdates(
-              beforeSettings,
-              { agentDefaultArgs, agentDefaultEnv },
-              process.platform
-            )
-          : {}),
-        ...(updates.defaultTuiAgent !== undefined ? { newWorkspaceSetupOnly: false } : {}),
-        ...(updates.agentDefaultSurface !== undefined ? { agentDefaultSurfaceChosen: true } : {})
-      },
+      buildRuntimeClientSettingsPatch(beforeSettings, updates, process.platform),
       { notifyListeners: true }
     )
     const settings = this.store.getSettings()
@@ -298,11 +278,8 @@ export class RuntimeClientSettingsController {
   private reconcileManagedAgentHooks(): Promise<void> {
     const generation = ++this.reconciliationGeneration
     const reconciliation = this.reconciliationTail.then(async () => {
-      if (generation !== this.reconciliationGeneration) {
-        return
-      }
       const settings = this.store?.getSettings()
-      if (!settings) {
+      if (generation !== this.reconciliationGeneration || !settings) {
         return
       }
       const { applyAgentStatusHooksEnabled } =
@@ -321,11 +298,4 @@ export class RuntimeClientSettingsController {
     this.reconciliationTail = reconciliation.catch(() => {})
     return reconciliation
   }
-}
-
-function projectHostNotificationSettings(
-  settings: NotificationSettings = getDefaultNotificationSettings()
-): RuntimeClientSettings['hostNotifications'] {
-  const { enabled, agentTaskComplete, agentNeedsInput, terminalBell } = settings
-  return { enabled, agentTaskComplete, agentNeedsInput, terminalBell }
 }
