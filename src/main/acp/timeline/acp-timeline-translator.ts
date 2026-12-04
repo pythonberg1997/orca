@@ -51,11 +51,10 @@ export class AcpTimelineTranslator {
   /** Drained by the lane in journal order. */
   readonly subagents = new AcpSubagents()
   readonly children: AcpChildSessions
-  protected readonly ownership: AcpTimelineOwnership
+  readonly ownership: AcpTimelineOwnership
   private readonly started = new BoundedMap<string, true>({ maxEntries: 128 })
   readonly elicitations = new AcpUrlElicitations()
   readonly failures: AcpTurnFailures
-  private loading = false
   private readonly context = new AcpContextTimeline()
   private readonly threadGoal = new AcpThreadGoalTimeline()
   protected activeTurn?: string
@@ -91,7 +90,7 @@ export class AcpTimelineTranslator {
     at: number,
     ...open: AcpPromptOpening
   ): { promptId: string; events: ProviderTimelineEvent[] } {
-    if (this.loading) {
+    if (this.context.loading) {
       throw new Error('ACP prompt overlaps a prompt or load')
     }
     const prompt = this.prompts.open(clientMessageId, at, open[0], open[1])
@@ -159,14 +158,9 @@ export class AcpTimelineTranslator {
     this.context.models(models, at, this.dialect, { thread: this.options.sessionId })
 
   /** Discard loaded history except context-window information. */
-  beginLoad(): void {
-    if (this.prompts.current || this.loading) {
-      throw new Error('ACP load overlaps a prompt or load')
-    }
-    this.loading = true
-  }
+  beginLoad = (): void => this.context.beginLoad(Boolean(this.prompts.current))
 
-  finishLoad = (): void => void (this.loading = false)
+  finishLoad = (): ProviderTimelineEvent[] => this.context.finishLoad()
 
   reconcileSubagent = (
     id: string,
@@ -190,7 +184,8 @@ export class AcpTimelineTranslator {
     }
     const extension = this.dialect.notification?.(method, params, at)
     const open = this.prompts.current?.opened ? this.prompts.current.turn : this.activeTurn
-    const child = this.children.notification(method, params, extension, this.loading, open, at)
+    const { loading } = this.context
+    const child = this.children.notification(method, params, extension, loading, open, at)
     if (child) {
       return child
     }
@@ -206,7 +201,7 @@ export class AcpTimelineTranslator {
     const update = standard?.update
     const markedReplay =
       (envelope.success && envelope.data._meta?.isReplay === true) || extension?.replay === true
-    if (markedReplay || (extension?.replay === undefined && this.loading)) {
+    if (markedReplay || (extension?.replay === undefined && loading)) {
       return this.context.history(update, extension?.usage, at, { thread: this.options.sessionId })
     }
     const providerTurn = extension?.turn
@@ -242,9 +237,7 @@ export class AcpTimelineTranslator {
     if (extension?.subagents) {
       events.push(...this.subagents.translate(extension.subagents, join, at))
     }
-    if (extension?.usage) {
-      events.push(...this.context.update(extension.usage, join))
-    }
+    events.push(...this.context.update(extension?.usage, join))
     events.push(...this.threadGoal.update(extension?.threadGoal, join, at))
     if (settledCommand || this.prompts.absorbCompaction(owner.turn, extension, update)) {
       return events
@@ -271,6 +264,7 @@ export class AcpTimelineTranslator {
         ...prepared.events,
         ...acpSessionUpdate(standard, turn, at, {
           tools: this.ownership.tools,
+          usage: this.context,
           dialect: this.dialect,
           backgroundTasks: this.backgroundTasks,
           subagents: this.subagents,
@@ -334,6 +328,7 @@ export class AcpTimelineTranslator {
 
   private end(turn: string): void {
     this.ownership.end(turn)
+    this.context.clearEmitted()
     if (this.activeTurn === turn) {
       this.activeTurn = undefined
     }
