@@ -9,13 +9,8 @@ import { AcpContextTimeline } from './acp-context-usage'
 import { AcpThreadGoalTimeline } from './acp-thread-goal-timeline'
 import { AcpBackgroundTaskTimeline } from './acp-background-task-timeline'
 import { AcpAgentTurns } from './acp-agent-turns'
-import {
-  GENERIC_ACP_DIALECT,
-  type AcpBackgroundTaskUpdate,
-  type AcpDialect,
-  type AcpPromptCancel,
-  type AcpTurnEnding
-} from '../acp-dialects/acp-dialect'
+import { GENERIC_ACP_DIALECT } from '../acp-dialects/acp-dialect'
+import type { AcpDialect, AcpPromptCancel, AcpTurnEnding } from '../acp-dialects/acp-dialect'
 import type { AcpAgentError } from '../transport/acp-errors'
 import { acpTurnEndEvents, AcpPromptTurns, type AcpPromptOpening } from './acp-prompt-turns'
 
@@ -68,13 +63,9 @@ export class AcpTimelineTranslator {
     this.failures = new AcpTurnFailures(options.sessionId, this.dialect, options.agentName)
     this.backgroundTasks = new AcpBackgroundTaskTimeline(this.ownership.tools)
     this.prompts = new AcpPromptTurns(options.sessionId, this.dialect, options.agentName)
-    this.children = new AcpChildSessions(
-      options.sessionId,
-      this.dialect,
-      this.subagents,
-      this.ownership.tools
-    )
-    this.agentTurns = new AcpAgentTurns(this.dialect, this.ownership.tools, this.backgroundTasks)
+    const tools = this.ownership.tools
+    this.children = new AcpChildSessions(options.sessionId, this.dialect, this.subagents, tools)
+    this.agentTurns = new AcpAgentTurns(this.dialect, tools, this.backgroundTasks)
   }
 
   dispose(): void {
@@ -103,15 +94,12 @@ export class AcpTimelineTranslator {
   }
 
   /** The lane ends unprompted work on quiet, Stop or a send. */
-  endAgentTurn(at: number, stopReason = 'end_turn'): ProviderTimelineEvent[] {
+  endAgentTurn(at: number, stopReason = 'end_turn', cancel?: AcpPromptCancel) {
     const turn = this.agentTurns.take(this.activeTurn, at, stopReason)
-    return turn ? this.endTurn(turn, { stopReason, at }) : []
+    return turn ? this.endTurn(turn, { stopReason, at, ...(cancel ? { cancel } : {}) }) : []
   }
 
   isSyntheticBackgroundTask = (taskId: string): boolean => this.ownership.tools.backgrounds(taskId)
-
-  confirmBackgroundTask = (taskId: string, settled?: AcpBackgroundTaskUpdate): void =>
-    this.ownership.tools.confirmBackground(taskId, settled)
 
   /** The running calls of the turn the agent began itself; null when none is open. */
   agentTurnCalls = () => this.agentTurns.calls(this.activeTurn)
@@ -149,10 +137,9 @@ export class AcpTimelineTranslator {
     if (prompt?.clientMessageId !== clientMessageId) {
       return []
     }
-    return [
-      ...this.start(prompt.turn, ending.at),
-      ...this.endTurn(prompt.turn, { ...ending, durationMs: prompt.durationMs })
-    ]
+    const events = this.start(prompt.turn, ending.at)
+    events.push(...this.endTurn(prompt.turn, { ...ending, durationMs: prompt.durationMs }))
+    return events
   }
 
   contextModels = (models: unknown, at: number): ProviderTimelineEvent[] =>
@@ -163,18 +150,22 @@ export class AcpTimelineTranslator {
 
   finishLoad = (): ProviderTimelineEvent[] => this.context.finishLoad()
 
-  reconcileSubagent = (
+  reconcileSubagent(
     id: string,
     state: NativeChatSubagentState,
     at: number
-  ): ProviderTimelineEvent[] => this.subagents.reconcile(id, state, this.options.sessionId, at)
+  ): ProviderTimelineEvent[] {
+    return this.subagents.reconcile(id, state, this.options.sessionId, at)
+  }
 
   /** Provisionally settle missing tasks; later provider endings may revise the outcome. */
   reconcileBackgroundTask = (taskId: string): ProviderTimelineEvent[] =>
     this.backgroundTasks.reconcile(taskId, this.options.sessionId)
 
-  sessionEvent = (event: AcpSessionEvent, at: number): ProviderTimelineEvent[] =>
-    this.notification('session/update', event.kind === 'known' ? event.notification : event.raw, at)
+  sessionEvent(event: AcpSessionEvent, at: number): ProviderTimelineEvent[] {
+    const params = event.kind === 'known' ? event.notification : event.raw
+    return this.notification('session/update', params, at)
+  }
 
   notification(method: string, params: unknown, at: number): ProviderTimelineEvent[] {
     if (this.ownership.disposed) {
@@ -247,10 +238,12 @@ export class AcpTimelineTranslator {
     if (extension?.disposition === 'map' && extension.failure && standard) {
       return events
     }
-    if (extension?.end && turn) {
-      return this.prompts.awaitsReply(turn, extension.end)
-        ? events
-        : [...events, ...this.endTurn(turn, { ...extension.end, at })]
+    const end = extension?.end
+    if (end && turn) {
+      if (!this.prompts.awaitsReply(turn, end)) {
+        events.push(...this.endTurn(turn, { ...end, at }))
+      }
+      return events
     }
     if (standard) {
       const prepared = this.ownership.prepareUpdate({
@@ -280,14 +273,19 @@ export class AcpTimelineTranslator {
     return events
   }
 
-  request = (method: string, params: unknown, id: string | number) =>
-    this.elicitations.track(
+  request(
+    method: string,
+    params: unknown,
+    id: string | number
+  ): ReturnType<typeof translateAcpRequest> {
+    return this.elicitations.track(
       translateAcpRequest(method, params, id, {
         sessionId: this.options.sessionId,
         dialect: this.dialect,
         tools: this.ownership.tools
       })
     )
+  }
 
   /** The running prompt whose end abandons this request, when the agent never withdraws it. */
   abandoningPrompt(method: string, params: unknown): string | undefined {

@@ -13,6 +13,7 @@ import type {
   StructuredAgentTranscriptImport
 } from '../../native-chat/conversation-adoption/structured-agent-cli-conversations'
 
+import type { StructuredAgentSessionGoneRun } from '../../native-chat/agent-session-wire/host/structured-agent-session-conversation-open'
 import type { AcpSignInWatch } from '../process/acp-agent-connection'
 import type { AcpLaunchGate } from './acp-launch-gate'
 import type { PublishSharedToolProcessSessionEnv } from '../../runtime/agent-session/environment/shared-tool-process-session-env'
@@ -25,20 +26,27 @@ import type {
   InitializeResponse,
   McpServer
 } from '../generated/acp-protocol.generated'
-import type { AcpStructuredLane } from '../journal/acp-structured-lane'
+
+export type AcpConversationBackendLaunch = Pick<
+  AcpStructuredLaunch,
+  'antigravityChatAuth' | 'mcpServers' | 'botScopedMcp'
+>
+
+export type AcpConversationBackendReplacementReason = 'backend-changed' | 'mcp-servers-changed'
 
 export type AcpConversationBackend = {
   record(
-    launch: Pick<AcpStructuredLaunch, 'antigravityChatAuth'>,
+    launch: AcpConversationBackendLaunch,
     response: AcpSessionStarted['response'],
     resumedCursor?: string,
     reattach?: { kept: boolean; effectiveModel?: string }
   ): string | undefined
   withModel?(cursor: string | undefined, model: string | undefined): string | undefined
-  movedBeforeResume?(
+  movedBeforeResume?(cursor: string | undefined, launch: AcpConversationBackendLaunch): boolean
+  replacementReasonBeforeResume?(
     cursor: string | undefined,
-    launch: Pick<AcpStructuredLaunch, 'antigravityChatAuth'>
-  ): boolean
+    launch: AcpConversationBackendLaunch
+  ): AcpConversationBackendReplacementReason | undefined
   movedAfterResume?(cursor: string | undefined, response: AcpSessionStarted['response']): boolean
   offeredResumeModel?(
     cursor: string | undefined,
@@ -52,6 +60,12 @@ export type AcpPreparedLogin = { key: string; target: string; failure?: string }
 /** `foreign`: the launch runs on another home or credential store than the login saved accounts
  *  swap, so none names its login and no switch moves it. */
 export type AcpPreparedAccount = AcpPreparedLogin | { foreign: true }
+
+export type AcpSharedServerRetireScope =
+  | 'direct'
+  | 'all'
+  | { accountKey: string }
+  | { exceptAccountKey: string }
 
 /** Opaque saved-account keys, where several share one login. A launch records the account its
  *  preparation left the login on (`AcpPreparedAccount`), else `current()` as it spawns. */
@@ -77,7 +91,7 @@ export type AcpLaunchAccount = {
   /** Monotonic revision for out-of-band direct logins when no saved account is selected. */
   directLoginRevision?(): number
   /** Notifies when pooled shared servers holding a stale login should retire immediately. */
-  onSharedServersRetire?(listener: (scope: 'direct' | 'all') => void): () => void
+  onSharedServersRetire?(listener: (scope: AcpSharedServerRetireScope) => void): () => void
 }
 
 /** A chat whose agent the terminal host kept running when its launch resolved; `only`: the launch
@@ -184,6 +198,8 @@ export type AcpLaunchSpec = {
   /** How the agent names each turn its reopen replays, when a reopened chat catches up on the
    *  turns made outside it; absent, the replay is only dropped. */
   historyCatchUp?: AcpHistoryTurnIdentity
+  /** Reconciles an at-rest journal with external provider transcript changes on disk (no child). */
+  reconcileAtRestHistory?: (input: StructuredAgentSessionGoneRun) => Promise<void>
   modelDiscovery: AcpModelDiscovery
   /** Config files whose edits can change what a listing in `directory` returns; read only when
    *  the model catalog resolves. */
@@ -200,6 +216,9 @@ export type AcpLaunchSpec = {
   /** Why a bot's own tools never reach this agent (its ACP server ignores a session's MCP servers):
    *  its chats start without them and are told so, and its Tools rows show them off. */
   botToolsOff?: string
+  /** The agent rejects a session's stdio MCP server whose `command` is not an absolute path, so
+   *  Orca sends the path it finds and leaves out a server whose command it can't find. */
+  absoluteMcpCommands?: true
   /** How a session's standing instructions reach the agent's system prompt; absent, a session
    *  with any cannot start. */
   instructions?: AcpInstructionsDelivery
@@ -228,14 +247,6 @@ export type AcpLaunchSpec = {
     env: Readonly<Record<string, string>>
     signal?: AbortSignal
   }): Promise<Readonly<Record<string, unknown>> | undefined>
-  /** Attach provider-specific out-of-band session observers once the session lane opens. */
-  observeSession?(input: {
-    env: Readonly<Record<string, string>>
-    providerSessionId: string
-    resumed: boolean
-    lane: AcpStructuredLane
-    now: () => number
-  }): void
   launchGate?: AcpLaunchGate
   /** For an agent whose saved accounts swap one login inside one home, so the home can't tell
    *  which account a child launched on. */

@@ -14,9 +14,9 @@ import {
 import { acpPermissionPresentation } from '../requests/acp-timeline-requests'
 import type { ToolCallUpdate } from '../generated/acp-protocol.generated'
 import { pendingAcpResolution, type AcpDialect, type AcpRequestPresentation } from './acp-dialect'
-import { antigravityCompactionReply } from './antigravity-compaction'
 import { acpReplyNoticeFailure } from './acp-reply-notice-failure'
 import { antigravityChildUpdate } from './antigravity-child-sessions'
+import { antigravityCompactionReply } from './antigravity-compaction'
 import {
   ANTIGRAVITY_POISONED_MODEL_MESSAGE,
   antigravityExecutorErrorWords,
@@ -27,14 +27,14 @@ import {
   isAntigravityUnknownModelIdError,
   isAntigravityUnknownPlaceholderModelError
 } from './antigravity-executor-error'
+import { antigravityQuotaFailure, isAntigravityQuotaNotice } from './antigravity-quota-notice'
+import { aliasAntigravityToolInputKeys } from './antigravity-tool-input-keys'
 import {
   ANTIGRAVITY_MODEL_VARIANT_FAMILIES,
   antigravityFamilyEfforts,
   antigravityListedFamilySelection,
   antigravityModelChoices
 } from './antigravity-model-families'
-import { antigravityQuotaFailure, isAntigravityQuotaNotice } from './antigravity-quota-notice'
-import { antigravityNotification, antigravityToolSubagents } from './antigravity-subagents'
 
 export { antigravityListedFamilySelection, antigravityModelChoices }
 
@@ -116,7 +116,8 @@ function warnedApproval(method: string, params: unknown): AcpRequestPresentation
     : undefined
 }
 
-// Normalize the server's command-field variants to command/cwd and stdout/exitCode.
+// Normalize the server's command-field variants to command/cwd and stdout/exitCode, and its
+// capitalised argument keys to the spellings Orca's rows read.
 const optionalText = lazyZodSchema(() => z.string().optional())
 const commandFieldsSchema = lazyZodSchema(() =>
   z.looseObject({
@@ -143,11 +144,13 @@ function normalizeToolUpdate(update: ToolCallUpdate): ToolCallUpdate {
     input?.Cwd ?? input?.WorkingDirectory ?? input?.working_dir ?? input?.workingDir ?? input?.cwd
   const stdout = output?.combinedOutput ?? output?.combined_output
   const exitCode = output?.exitCode ?? output?.exit_code
+  const rawInput =
+    command === undefined
+      ? aliasAntigravityToolInputKeys(update.rawInput)
+      : { command, ...(cwd === undefined ? {} : { cwd }) }
   return {
     ...update,
-    ...(command === undefined
-      ? {}
-      : { rawInput: { command, ...(cwd === undefined ? {} : { cwd }) } }),
+    ...(rawInput === update.rawInput ? {} : { rawInput }),
     ...(stdout === undefined && exitCode === undefined
       ? {}
       : {
@@ -257,8 +260,6 @@ export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   // Older releases end the turn while subagents run; before 1.5.10 results wait for a prompt (#52194).
   outdatedBelow: { version: '1.5.15', notice: 'antigravity-outdated' },
   normalizeToolUpdate,
-  familyEfforts: antigravityFamilyEfforts,
-  toolSubagents: antigravityToolSubagents,
   promptErrorDetail,
   sessionLost: (error, sessionId) => {
     const detail = acpErrorDataWords(error.data)
@@ -290,7 +291,6 @@ export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   // Not marked signed out: agy may already hold a refreshed token for the next prompt. A Google API
   // error leads with Google's sentence, its full line under Details.
   notification: (method, params, at) =>
-    antigravityNotification(method, params) ??
     antigravityChildUpdate(method, params) ??
     acpReplyNoticeFailure(method, params, FAILURE_NOTICE, {}, (notice) =>
       noticeFailure(notice, at)
@@ -313,7 +313,6 @@ export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
         : undefined
     return cause === undefined ? undefined : { cause }
   },
-  compactionReply: antigravityCompactionReply,
   // Avoid using the full command line as the tool name.
   toolName: (update) => (update.kind === 'execute' ? 'execute' : undefined),
   builtinCommands: () => (command, reported) =>
@@ -326,6 +325,8 @@ export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   promptSteers: true,
   // agy's compaction usage_update carries the summarization call's pre-compaction total.
   compactionUsageIsStale: true,
+  compactionReply: antigravityCompactionReply,
+  familyEfforts: antigravityFamilyEfforts,
   modelVariantFamilies: ANTIGRAVITY_MODEL_VARIANT_FAMILIES,
   listedSelection: antigravityListedFamilySelection
 }

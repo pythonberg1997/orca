@@ -50,20 +50,6 @@ export abstract class AgentHookServerStatusHookLifecycle extends AgentHookServer
     await respondAfterAgentToolPluginHooks(res, source, body, req.headers, accepted)
   }
 
-  protected clearAllAssistantMessageRetries(): void {
-    for (const timer of this.assistantMessageRetryTimers.values()) {
-      clearTimeout(timer)
-    }
-    this.assistantMessageRetryTimers.clear()
-  }
-
-  protected clearPaneTimers(): void {
-    this.hookSilenceRechecks.clear()
-    this.screenStatusSilenceRechecks.clear()
-    this.clearModelWaits()
-    this.programStatusFacetRepublishes.clear()
-  }
-
   /** Restored entries count only for panes whose hydrated status still shows a live Claude. The
    *  session may lag the registry after a crash; a click still needs the session to match. */
   protected restoreClaudeAgentViews(filePath: string): Promise<void> {

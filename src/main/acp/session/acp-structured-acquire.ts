@@ -1,6 +1,6 @@
 // Publish and track the child before handshaking so startup cancellation can reach it.
 
-import { initializeAndObserveAcpSession } from './start/acp-structured-start-open'
+import { initializeAcpStructuredSession } from './start/acp-structured-handshake'
 import '../../native-chat/agent-session-wire/providers/structured-agent-session-adapter'
 import { AgentSessionPreSpawnError } from '../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
 import type {
@@ -214,7 +214,7 @@ export async function acquireAcpStructuredSession(input: {
     exitObservedAt: null,
     releaseSpawnWindow,
     open: (signal) =>
-      initializeAndObserveAcpSession({
+      initializeAcpStructuredSession({
         acquire: run,
         signal,
         deps,

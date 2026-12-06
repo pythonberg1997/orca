@@ -32,7 +32,10 @@ function outputText(update: ToolCallUpdate): string | undefined {
   if (text?.length) {
     return text.join('\n')
   }
-  if (update.rawOutput === undefined || typeof update.rawOutput === 'string') {
+  if (update.rawOutput === undefined) {
+    return undefined
+  }
+  if (typeof update.rawOutput === 'string') {
     return update.rawOutput
   }
   const streams = rawStreamsSchema.safeParse(update.rawOutput)
@@ -61,11 +64,6 @@ export class AcpToolTimeline {
   /** Running calls whose start a cut replay lost; their saved rows keep what updates omit. */
   private readonly unseen = new Set<string>()
   private readonly backgrounded = new AcpToolBackgroundHandoff()
-  // Background tasks confirmed by provider transcripts promote out of synthetic suppression.
-  private readonly confirmedBackground = new BoundedMap<string, true>({ maxEntries: 128 })
-  private readonly confirmedSettled = new BoundedMap<string, AcpBackgroundTaskUpdate>({
-    maxEntries: 128
-  })
   // Ownership remembers only the latest ended turn; late updates may name older calls.
   private readonly endedCalls = new BoundedMap<string, true>({ maxEntries: 512 })
 
@@ -73,7 +71,9 @@ export class AcpToolTimeline {
 
   constructor(private readonly owners: AcpItemOwnership) {}
 
-  skipImageStore = (): void => void (this.storeImages = false)
+  skipImageStore(): void {
+    this.storeImages = false
+  }
 
   /** Close running calls as launched; each continues as a background task. The call row reads
    *  completed because the call itself returned, and a settled call row cannot be revised; the
@@ -97,7 +97,6 @@ export class AcpToolTimeline {
       const input = this.whole.get(callId)?.input ?? snapshot.body.input
       this.tools.delete(callId)
       this.whole.delete(callId)
-      const settled = this.confirmedSettled.get(callId)
       const liveInTurn =
         options?.liveInTurn === true && (!options.liveExecuteOnly || snapshot.execute === true)
       const handoff = this.backgrounded.handoff(callId, snapshot.body, input, join, {
@@ -106,9 +105,7 @@ export class AcpToolTimeline {
         startedAt: snapshot.startedAt ?? options?.at
       })
       events.push(handoff.event)
-      if (!settled) {
-        tasks.push(handoff.task)
-      }
+      tasks.push(handoff.task)
     }
     return { events, tasks }
   }
@@ -117,14 +114,6 @@ export class AcpToolTimeline {
   restateBackgrounded = (task: { taskId: string; parentToolUseId?: string }): void =>
     this.backgrounded.restate(task)
 
-  /** Mark a backgrounded tool call as confirmed by provider metadata (and optionally latch its settled outcome). */
-  confirmBackground(toolCallId: string, settled?: AcpBackgroundTaskUpdate): void {
-    this.confirmedBackground.set(toolCallId, true)
-    if (settled) {
-      this.confirmedSettled.set(toolCallId, settled)
-    }
-  }
-
   /** The call with its whole input; a running journal copy holds only a preview. */
   wholeCall(toolCallId: string, body: AgentJournalToolCallItem): AgentJournalToolCallItem {
     const input = this.whole.get(toolCallId)?.input
@@ -132,12 +121,11 @@ export class AcpToolTimeline {
   }
 
   /** Orca inferred this task from a call that continued past its foreground wait. */
-  backgrounds = (toolCallId: string): boolean =>
-    this.backgrounded.has(toolCallId) && !this.confirmedBackground.has(toolCallId)
+  backgrounds = (toolCallId: string): boolean => this.backgrounded.has(toolCallId)
 
   /** Tasks inferred at turn end (or demoted once idle) stay out of live child work. */
   hidesBackgroundTaskFromChildWork = (taskId: string): boolean =>
-    this.backgrounded.hidesFromChildWork(taskId) && !this.confirmedBackground.has(taskId)
+    this.backgrounded.hidesFromChildWork(taskId)
 
   /** Settle in-turn background tasks that did not report before an abnormal or cancelled turn end. */
   settleInTurnBackgrounded = (
@@ -316,13 +304,22 @@ export class AcpToolTimeline {
     return events
   }
 
-  running = (turn: string): boolean => [...this.tools.values()].some((s) => s.turn === turn)
+  running(turn: string): boolean {
+    for (const snapshot of this.tools.values()) {
+      if (snapshot.turn === turn) {
+        return true
+      }
+    }
+    return false
+  }
 
-  runningIds = (turn: string): string[] =>
-    [...this.tools].filter(([, snapshot]) => snapshot.turn === turn).map(([id]) => id)
+  runningIds(turn: string): string[] {
+    return [...this.tools].filter(([, snapshot]) => snapshot.turn === turn).map(([id]) => id)
+  }
 
-  turn = (toolCallId: string): string | undefined =>
-    this.tools.get(toolCallId)?.turn ?? this.owners.get(`tool:${toolCallId}`)?.turn
+  turn(toolCallId: string): string | undefined {
+    return this.tools.get(toolCallId)?.turn ?? this.owners.get(`tool:${toolCallId}`)?.turn
+  }
 
   end(turn: string): void {
     for (const key of this.owners.keys(turn)) {
@@ -340,8 +337,6 @@ export class AcpToolTimeline {
     this.whole.clear()
     this.unseen.clear()
     this.backgrounded.clear()
-    this.confirmedBackground.clear()
-    this.confirmedSettled.clear()
     this.endedCalls.clear()
   }
 }

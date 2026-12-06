@@ -119,26 +119,18 @@ it('keeps the pane working when the coordinator parks on swarm_wait and drops sw
     })
     expect(parked?.mainAgent?.outcome).toBeUndefined()
 
-    // Swarm worker running and parking on swarm_wait with fullyIdle=true tracks its live subagent
-    // entry without finishing the pane or opening helpersIdleAt for OSC 7501 done.
+    // Swarm worker running and parking on swarm_wait with fullyIdle=true never finishes the pane
+    // and never opens helpersIdleAt for OSC 7501 done.
     expect(
       send('PreInvocation', '', { conversationId: 'worker-1', transcriptPath: workerTranscript })
-    ).toMatchObject({
-      state: 'working',
-      mainAgent: { state: 'done' },
-      subagents: [{ id: 'worker-1', state: 'working' }]
-    })
+    ).toBeNull()
     expect(
       send('PreToolUse', '', {
         conversationId: 'worker-1',
         transcriptPath: workerTranscript,
         toolCall: { name: 'swarm_wait', args: { since: 2 } }
       })
-    ).toMatchObject({
-      state: 'working',
-      mainAgent: { state: 'done' },
-      subagents: [{ id: 'worker-1', state: 'working' }]
-    })
+    ).toBeNull()
     expect(
       send('Stop', '', {
         conversationId: 'worker-1',
@@ -146,24 +138,13 @@ it('keeps the pane working when the coordinator parks on swarm_wait and drops sw
         fullyIdle: true,
         terminationReason: 'TERMINAL_CUSTOM_HOOK'
       })
-    ).toMatchObject({
-      state: 'working',
-      mainAgent: { state: 'done' },
-      subagents: [{ id: 'worker-1', state: 'working' }]
-    })
+    ).toBeNull()
     expect(state.antigravityChildWorkByPaneKey.get(paneKey)?.helpersIdleAt).toBeUndefined()
 
     // Another worker ending without swarm_wait while the coordinator is parked also keeps helpersIdleAt unset.
     expect(
       send('PreInvocation', '', { conversationId: 'worker-2', transcriptPath: workerTranscript })
-    ).toMatchObject({
-      state: 'working',
-      mainAgent: { state: 'done' },
-      subagents: [
-        { id: 'worker-1', state: 'working' },
-        { id: 'worker-2', state: 'working' }
-      ]
-    })
+    ).toBeNull()
     expect(
       send('Stop', '', {
         conversationId: 'worker-2',
@@ -171,11 +152,7 @@ it('keeps the pane working when the coordinator parks on swarm_wait and drops sw
         fullyIdle: true,
         terminationReason: 'NO_TOOL_CALL'
       })
-    ).toMatchObject({
-      state: 'working',
-      mainAgent: { state: 'done' },
-      subagents: [{ id: 'worker-1', state: 'working' }]
-    })
+    ).toBeNull()
     expect(state.antigravityChildWorkByPaneKey.get(paneKey)?.helpersIdleAt).toBeUndefined()
 
     // Coordinator wakes up, answers the user without swarm_wait, and finishes cleanly.

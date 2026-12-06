@@ -74,7 +74,6 @@ export abstract class AgentHookServerAuthorityFences extends AgentHookServerAuth
     this.evidenceObservedAtByPaneKey.delete(paneKey)
     this.programStatusFacets.delete(paneKey)
     this.hookSilenceRechecks.cancel(paneKey)
-    this.screenStatusSilenceRechecks.cancel(paneKey)
     this.programStatusFacetRepublishes.cancel(paneKey)
   }
 

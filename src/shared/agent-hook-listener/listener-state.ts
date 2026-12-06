@@ -19,7 +19,7 @@ import { retireCodexPaneTranscripts } from './providers/codex/codex-pane-transcr
 import type { CodexSubagentTranscriptState } from './providers/codex/codex-subagent-transcript'
 import type { CodexAsyncQuestions } from './providers/codex/codex-async-questions'
 import type { MusePaneState } from './providers/muse/muse-pane-state'
-import type { AgentHookEventPayload, ToolSnapshot } from './listener-event'
+import type { AgentHookEventPayload, AntigravityChildWork, ToolSnapshot } from './listener-event'
 import {
   deletePaneScopedCacheEntry,
   deletePaneScopedSetEntry,
@@ -28,7 +28,6 @@ import {
 } from './pane-scoped-cache-entries'
 import type { JcodeUserPromptEvidence } from './providers/jcode/jcode-session-files'
 import type { JcodeHelperPermissionWait } from './providers/jcode/jcode-helper-permission-wait'
-import type { AntigravityPaneChildWork } from './providers/antigravity/antigravity-subagent-work'
 import type { HookRootAttempt } from './presence/hook-process-root-evidence'
 import {
   moveOpenCodeSessionBindings,
@@ -52,8 +51,9 @@ export type HookListenerState = {
   antigravityCompletedTranscriptByPaneKey: Map<string, string>
   /** Bounded first-record origin and stat-keyed user prompt caches for Antigravity transcripts. */
   antigravityTranscriptCache: AntigravityTranscriptCache
-  /** Outliving child/command work (until agy's idle Stop) per pane. */
-  antigravityChildWorkByPaneKey: Map<string, AntigravityPaneChildWork>
+  /** Work outliving the turn, kept until agy's fully idle Stop: the conversation that spawned in-process subagents,
+   *  and run_command steps agy backgrounded (PreToolUse seen, the PostToolUse it sends when the command ends not yet). */
+  antigravityChildWorkByPaneKey: Map<string, AntigravityChildWork>
   /** Journal-backed prompt for each jcode pane's current turn; see readJcodeTurnPrompt. */
   jcodeTurnPromptByPaneKey: Map<string, JcodeUserPromptEvidence | null>
   /** Open swarm-helper permission requests per jcode pane; see routeJcodeHelperHook. */
@@ -309,6 +309,7 @@ export function movePaneCacheState(
 export function clearPaneTurnCacheState(state: HookListenerState, paneKey: string): void {
   state.lastPromptByPaneKey.delete(paneKey)
   state.lastToolByPaneKey.delete(paneKey)
+  state.antigravityCompletedTranscriptByPaneKey.delete(paneKey)
   state.antigravityChildWorkByPaneKey.delete(paneKey)
   state.jcodeTurnPromptByPaneKey.delete(paneKey)
   state.ampCompletedCacheKeys.delete(paneKey)

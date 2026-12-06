@@ -193,7 +193,10 @@ export abstract class AgentHookServerTabCleanup extends AgentHookServerCleanup {
         paneKeysToClear.add(key.split('\0', 1)[0] ?? key)
       }
     }
-    for (const key of this.state.antigravityChildWorkByPaneKey.keys()) {
+    for (const key of [
+      ...this.state.antigravityCompletedTranscriptByPaneKey.keys(),
+      ...this.state.antigravityChildWorkByPaneKey.keys()
+    ]) {
       if (paneCacheKeyMatchesTab(key, tabId)) {
         paneKeysToClear.add(key.split('\0', 1)[0] ?? key)
       }
@@ -246,7 +249,6 @@ export abstract class AgentHookServerTabCleanup extends AgentHookServerCleanup {
       this.evidenceObservedAtByPaneKey.delete(paneKey)
       this.programStatusFacets.delete(paneKey)
       this.hookSilenceRechecks.cancel(paneKey)
-      this.screenStatusSilenceRechecks.cancel(paneKey)
       this.programStatusFacetRepublishes.cancel(paneKey)
     }
     // Exits outlive their rows; match tab identity independently of cleared status keys.

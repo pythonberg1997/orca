@@ -9,12 +9,11 @@ export function deferProgramStatusRecheck<E extends { paneKey: string; tabId?: s
   rows: ReadonlyMap<string, AgentHookEventPayload>
   paneKey: string
   yieldedTo: number | undefined
-  yieldedMainStartedAt?: number
   delayMs: number | undefined
   event: E
   reoffer: (event: E) => void
 }): void {
-  const { yieldedTo, yieldedMainStartedAt, delayMs, event } = input
+  const { yieldedTo, delayMs, event } = input
   if (yieldedTo === undefined || delayMs === undefined) {
     input.rechecks.cancel(input.paneKey)
     return
@@ -25,10 +24,7 @@ export function deferProgramStatusRecheck<E extends { paneKey: string; tabId?: s
       row &&
       row.providerSessionOnly !== true &&
       'receivedAt' in row &&
-      (row.receivedAt === yieldedTo ||
-        (yieldedMainStartedAt !== undefined &&
-          row.payload.mainAgent?.state === 'done' &&
-          row.payload.mainAgent.stateStartedAt === yieldedMainStartedAt))
+      row.receivedAt === yieldedTo
     ) {
       const tabId = parsePaneKey(currentPaneKey)?.tabId ?? event.tabId
       input.reoffer(markAntigravityDoneRetried({ ...event, paneKey: currentPaneKey, tabId }))

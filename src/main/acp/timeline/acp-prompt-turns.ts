@@ -10,6 +10,7 @@ import { acpPromptFailureEnding } from '../turns/acp-prompt-failure'
 import type { AcpTurnFailures } from './acp-turn-failures'
 import { hookOutcomeRowBody } from '../../../shared/agent-session/journal/agent-session-hook-outcome'
 import type { SessionUpdate } from '../generated/acp-protocol.generated'
+import { NATIVE_CHAT_COMPACTING_ACTIVITY } from '../../../shared/native-chat/transcript/turns/native-chat-turn-status'
 
 export type AcpPromptTurn = {
   clientMessageId: string
@@ -30,9 +31,6 @@ export type AcpPromptOpening = [compactionTurn?: string, adopted?: boolean, renu
 export const ACP_PROMPT_TURN_PREFIX = 'prompt:'
 export const acpPromptTurnId = (clientMessageId: string): string =>
   `${ACP_PROMPT_TURN_PREFIX}${clientMessageId}`
-
-export const isAcpPromptTurnId = (turn: string | undefined): boolean =>
-  turn?.startsWith('prompt:') === true
 
 export class AcpPromptTurns {
   current?: AcpPromptTurn
@@ -80,7 +78,10 @@ export class AcpPromptTurns {
         opened: true,
         compaction: { reply: '' }
       }
-      return { promptId: compactionTurn, events: [] }
+      return {
+        promptId: compactionTurn,
+        events: [{ type: 'activity', text: NATIVE_CHAT_COMPACTING_ACTIVITY }]
+      }
     }
     const turn = acpPromptTurnId(clientMessageId)
     this.current = { clientMessageId, turn, requestedAt: at, opened: adopted }
@@ -200,11 +201,13 @@ export function acpTurnEnd(
     ...(stopReason === 'end_turn'
       ? { outcome: 'success' as const }
       : stopReason === 'cancelled'
-        ? {
-            outcome: 'cancellation' as const,
-            // Cut short only to take a newer message: the next turn answers, so no stop to report.
-            ...(cancel === 'steer' ? { steered: true as const } : {})
-          }
+        ? cancel === 'close'
+          ? {}
+          : {
+              outcome: 'cancellation' as const,
+              // Cut short only to take a newer message: the next turn answers, so no stop to report.
+              ...(cancel === 'steer' ? { steered: true as const } : {})
+            }
         : ['refusal', 'max_tokens', 'max_turn_requests', 'error', 'rate_limit'].includes(stopReason)
           ? { outcome: 'failure' as const }
           : {}),

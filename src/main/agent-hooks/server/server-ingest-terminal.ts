@@ -12,7 +12,7 @@ import { isAgentStatusHeldOpenByChildWork } from '../../../shared/agent-status/l
 import { AgentHookServerIngestLaunch } from './server-ingest-launch'
 import {
   antigravityRefusedDoneRetryMs,
-  terminalStatusHookYieldEndsAt
+  programStatusHookYieldEndsAt
 } from './program-status/hook-precedence'
 import { deferProgramStatusRecheck } from './program-status/program-status-recheck'
 import type { ProgramStatusFacet } from '../../../shared/program-status/facet'
@@ -62,6 +62,8 @@ export abstract class AgentHookServerIngestTerminal extends AgentHookServerInges
     removesProgramStatusRow?: true
     /** A repeat that renews a live program row's freshness; the window must see it too. */
     renewsProgramStatusLease?: true
+    /** The lease tick settled a child hold no child refreshed; see programStatusHookYieldEndsAt. */
+    lapsesProgramStatusChildHold?: true
   }): void {
     const physicalPaneKey = event.paneKey.trim()
     let paneKey = this.resolvePaneKeyAlias(physicalPaneKey)
@@ -187,34 +189,32 @@ export abstract class AgentHookServerIngestTerminal extends AgentHookServerInges
       return
     }
     const helpersIdleAt = this.state.antigravityChildWorkByPaneKey.get(paneKey)?.helpersIdleAt
-    const fromProgramStatus = event.fromProgramStatus === true
-    const yieldEndsAt = terminalStatusHookYieldEndsAt(
-      previous,
-      payload,
-      fromProgramStatus,
-      workingSince,
-      helpersIdleAt
-    )
+    const yieldEndsAt =
+      event.fromProgramStatus === true
+        ? programStatusHookYieldEndsAt(
+            previous,
+            payload,
+            workingSince,
+            helpersIdleAt,
+            event.lapsesProgramStatusChildHold
+          )
+        : undefined
     const hookOwnsAgent = yieldEndsAt !== undefined && now < yieldEndsAt
-    const delayMs =
-      hookOwnsAgent && Number.isFinite(yieldEndsAt)
-        ? yieldEndsAt - now
-        : fromProgramStatus
-          ? antigravityRefusedDoneRetryMs(previous, payload, yieldEndsAt, event)
-          : undefined
-    deferProgramStatusRecheck({
-      rechecks: fromProgramStatus ? this.hookSilenceRechecks : this.screenStatusSilenceRechecks,
-      rows: this.state.lastStatusByPaneKey,
-      paneKey,
-      yieldedTo: previous?.receivedAt,
-      yieldedMainStartedAt:
-        previous?.payload.mainAgent?.state === 'done'
-          ? previous.payload.mainAgent.stateStartedAt
-          : undefined,
-      delayMs,
-      event,
-      reoffer: (retried) => this.ingestTerminalStatus(retried)
-    })
+    if (event.fromProgramStatus === true) {
+      const delayMs =
+        hookOwnsAgent && Number.isFinite(yieldEndsAt)
+          ? yieldEndsAt - now
+          : antigravityRefusedDoneRetryMs(previous, payload, yieldEndsAt, event)
+      deferProgramStatusRecheck({
+        rechecks: this.hookSilenceRechecks,
+        rows: this.state.lastStatusByPaneKey,
+        paneKey,
+        yieldedTo: previous?.receivedAt,
+        delayMs,
+        event,
+        reoffer: (retried) => this.ingestTerminalStatus(retried)
+      })
+    }
     if (
       hookOwnsCommand ||
       hookOwnsAgent ||

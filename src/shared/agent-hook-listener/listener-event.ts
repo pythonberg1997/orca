@@ -104,4 +104,18 @@ export type ToolSnapshot = {
   clearLastAssistantMessage?: boolean
 }
 
-export type { AntigravityPaneChildWork as AntigravityChildWork } from './providers/antigravity/antigravity-subagent-work'
+/** Work agy runs beside the parent turn; see HookListenerState.antigravityChildWorkByPaneKey. */
+export type AntigravityChildWork = {
+  subagentParent?: string
+  /** True when subagentParent came only from a child's parentConversationId without a known root. */
+  subagentParentProvisional?: boolean
+  commands?: Set<string>
+  /** Subagent conversations whose latest hook was not a fully idle Stop. */
+  openSubagents?: Set<string>
+  /** When a subagent last sent a fully idle Stop after the parent's latest event; agy may then end with no parent Stop. */
+  helpersIdleAt?: number
+  /** Parent turn called swarm_wait without error; the Stop it triggers parks the turn rather than finishing it. */
+  swarmWaitParked?: boolean
+  /** Child conversations whose current turn called swarm_wait without error; their parking Stop does not open helpersIdleAt. */
+  swarmWaitParkedChildren?: Set<string>
+}

@@ -3,7 +3,6 @@
 
 import { join } from 'node:path'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
-import type { AcpSessionModelDiscovery } from '../acp/discovery/acp-model-discovery-policy'
 import {
   antigravityAgyOrcaHomeRevision,
   antigravityChatRunsOnAgyHome,
@@ -38,9 +37,9 @@ import {
   type StructuredAgentSessionHistory
 } from '../native-chat/conversation-adoption/structured-agent-cli-conversations'
 import { ANTIGRAVITY_TRANSCRIPT_IMPORT } from './antigravity-transcript-import'
+import { reconcileAntigravityTranscriptHistory } from './antigravity-transcript-reconcile'
 import { agentSessionSetupFor } from '../../shared/agent-session/lifecycle/launch/agent-session-setup-commands'
 import { deliverAntigravityInstructions } from '../acp/launch/acp-instructions'
-import { observeAntigravityAcpBrainSession } from './antigravity-acp-brain-observer'
 import { scrubAgyOrcaHomeEnvironment } from './antigravity-agy-orca-home-environment'
 import { ANTIGRAVITY_LAUNCH_GATE } from './antigravity-chat-account'
 import { AGY_HOST_SELECTION } from './agy-account-selection'
@@ -51,12 +50,9 @@ import {
 import { reconcileAgyDirectLoginFromDisk } from './agy-login-store-snapshot'
 import { antigravityBillingAccountId } from './agy-usage-limit-accounts'
 import { restoreSelectedAntigravityAccount } from './native-account-launch'
+import { agyHomeAuthFilePaths } from './agy-non-google-auth'
 import { clearStaleAgyOverrideAuthState } from './agy-acp-auth-state'
-import {
-  agentArgTerminatorIndex,
-  removeAgentArgOption
-} from '../../shared/agent-session/options/launch/agent-session-option-agent-args'
-import { agyDiscoveryFolder, agyDiscoveryHomeArgs } from './agy-discovery-home'
+import { agySessionModelDiscovery } from './agy-session-model-discovery'
 import { antigravityChatNamingHome } from './antigravity-chat-naming-home'
 import { observeAntigravityChildSessions } from './antigravity-child-session-observer'
 import { AGY_CONVERSATION_BACKEND } from './agy-conversation-backend'
@@ -106,45 +102,6 @@ function scrubAgyHostEnvironment(
   return removed
 }
 
-// A session lists what a chat is offered; `agy models` can return a shorter fallback list. Its
-// session request reads agy's login (a locked Linux keyring raises an unlock prompt), so only an
-// Antigravity picker starts it, never startup or settings warm-up.
-function agySessionModelDiscovery(pinnedHome?: string): AcpSessionModelDiscovery {
-  return {
-    kind: 'session',
-    listingNamesConfiguredModel: false,
-    inPrivateFolder: true,
-    listsOnDemand: true,
-    createSessionFolder: agyDiscoveryFolder,
-    argsInSessionFolder: async (folder, args, env) => {
-      const kept = removeAgentArgOption(
-        'antigravity',
-        args,
-        [
-          '--gemini-dir',
-          '--gemini_dir',
-          '-gemini-dir',
-          '-gemini_dir',
-          '--app-data-dir',
-          '--app_data_dir',
-          '-app-data-dir',
-          '-app_data_dir'
-        ],
-        undefined,
-        'required'
-      )
-      const homeArgs = await agyDiscoveryHomeArgs(
-        folder,
-        pinnedHome ?? join(antigravityUserHome(env), '.gemini')
-      )
-      kept.splice(agentArgTerminatorIndex('antigravity', kept), 0, ...homeArgs)
-      return kept
-    },
-    // Its commands and skills differ per folder (`.agents/skills`), unlike its models.
-    listsCommandsInChatFolder: true
-  }
-}
-
 // agy on its own home uses its own Google login by default and a saved API key or Agent Platform
 // method via ACP `authenticate`, which agy persists, so a Google chat clears it before launch.
 const ANTIGRAVITY_AGY_LAUNCH_SPEC = {
@@ -186,6 +143,8 @@ const ANTIGRAVITY_AGY_LAUNCH_SPEC = {
   },
   loginCommand: agentSessionSetupFor('antigravity')?.loginCommand ?? [],
   modelDiscovery: agySessionModelDiscovery(),
+  modelConfigFiles: ({ env, homePath }) =>
+    agyHomeAuthFilePaths(antigravityUserHome(env) || homePath, env),
   account: {
     pin: { accountHomeVariable: 'GEMINI_HOME' },
     resolve: async ({ launchEnv }) => antigravityHostAccountHome(antigravityUserHome(launchEnv)),
@@ -214,7 +173,6 @@ const ANTIGRAVITY_AGY_LAUNCH_SPEC = {
       : []),
     join(homePath, '.local', 'bin')
   ],
-  observeSession: (input) => observeAntigravityAcpBrainSession({ ...input, managed: false }),
   // agy has no full-access mode; its flag skips most checks and Orca answers the rest in full access.
   permissionModeConfig: {
     values: {
@@ -230,6 +188,7 @@ const ANTIGRAVITY_AGY_LAUNCH_SPEC = {
   instructions: deliverAntigravityInstructions,
   // `agy` runs text after `/compact` as another turn, so leave compactionInstructions off.
   compaction: true,
+  reconcileAtRestHistory: reconcileAntigravityTranscriptHistory,
   transcriptImport: ANTIGRAVITY_TRANSCRIPT_IMPORT,
   observeChildSessions: observeAntigravityChildSessions,
   sessionHistory: ANTIGRAVITY_SESSION_HISTORY,
@@ -288,11 +247,12 @@ const ANTIGRAVITY_AGY_ORCA_HOME_LAUNCH_SPEC: AcpLaunchSpec = {
     launchedId: (launch, accountKey) =>
       antigravityBillingAccountId(launch.antigravityChatAuth, accountKey, false)
   },
-  scrubEnvironment: scrubAgyOrcaHomeEnvironment,
+  scrubEnvironment: (env, inherited, auth) =>
+    savedChatAuthIsPersonal(auth)
+      ? scrubAgyHostEnvironment(env, inherited)
+      : scrubAgyOrcaHomeEnvironment(env, inherited, auth),
   dialect: ANTIGRAVITY_AGY_ORCA_HOME_DIALECT,
-  account: antigravityAgyOrcaAccount,
-  // Orca-owned homes pass `--gemini-dir` and `--app-data-dir antigravity-acp`, writing brain logs under GEMINI_HOME.
-  observeSession: (input) => observeAntigravityAcpBrainSession({ ...input, managed: true })
+  account: antigravityAgyOrcaAccount
 }
 
 /** The Orca-home spec for one home: agy is pointed at it on every launch. */
