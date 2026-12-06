@@ -148,7 +148,6 @@ export const SettingsUpdate = lazyZodSchema(() =>
       worktreeCardDetailsRow: z.boolean().optional(),
       /** The host-side switch for bots, so a headless server can turn them on. */
       botsEnabled: z.boolean().optional(),
-      artifactSharingEnabled: z.boolean().optional(),
       agentStatusHooksEnabled: z.boolean().optional(),
       claudeSubagentNavigationEnabled: z.boolean().optional(),
       defaultRepoSelection: z.array(z.string()).nullable().optional(),
@@ -167,7 +166,6 @@ export const SettingsUpdate = lazyZodSchema(() =>
       nativeChatPermissionMode: z.enum(AGENT_CHAT_PERMISSION_MODES).optional(),
       nativeChatQueueFollowUps: z.boolean().optional(),
       nativeChatCiResultLines: z.boolean().optional(),
-      nativeChatAutoName: z.boolean().optional(),
       antigravityChatNaming: z.boolean().optional(),
       /** This host's own notification switches; see HOST_NOTIFICATION_SETTINGS_RUNTIME_CAPABILITY. */
       hostNotifications: HostNotificationSettingsUpdate.optional(),

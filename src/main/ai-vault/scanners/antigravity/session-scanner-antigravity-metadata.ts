@@ -32,79 +32,26 @@ function unique(map: Map<string, string | null>, id: string, path: string | null
   }
 }
 
-export type AntigravityConversationSummaries = {
-  workspaces: Record<string, string | null>
-  internalIds: string[]
+const HISTORY_SUFFIX_RE = /([\\/])history\.jsonl$/
+
+function antigravityRootDirWithSeparator(historyPath: string): { root: string; separator: string } {
+  // Reuse the separator beside `history.jsonl`: a POSIX directory name may contain backslashes or newlines.
+  const match = HISTORY_SUFFIX_RE.exec(historyPath)
+  if (match) {
+    return { root: historyPath.slice(0, match.index), separator: match[1] ?? '/' }
+  }
+  const separator = historyPath.includes('\\') && !historyPath.includes('/') ? '\\' : '/'
+  return { root: historyPath, separator }
 }
 
 export function antigravityCachePath(historyPath: string, fileName: string): string {
-  const separator = historyPath.includes('\\') ? '\\' : '/'
-  return `${historyPath.replace(/[\\/]history\.jsonl$/, '') + separator}cache${separator}${fileName}`
+  const { root, separator } = antigravityRootDirWithSeparator(historyPath)
+  return `${root}${separator}cache${separator}${fileName}`
 }
 
 export function antigravitySummariesDbPath(historyPath: string): string {
-  const separator = historyPath.includes('\\') ? '\\' : '/'
-  return `${historyPath.replace(/[\\/]history\.jsonl$/, '') + separator}conversation_summaries.db`
-}
-
-function antigravityWorkspaceFromUri(uri: string): string | null {
-  if (!uri.startsWith('file://')) {
-    return null
-  }
-  try {
-    const parsed = new URL(uri)
-    if (parsed.protocol !== 'file:') {
-      return null
-    }
-    // Decode POSIX and Windows file:// URIs regardless of the scanning host OS (including %3A drive colons and UNC hosts).
-    const isWindows =
-      (!parsed.hostname && /^\/[A-Za-z](?::|%3[Aa])(?:\/|$)/.test(parsed.pathname)) ||
-      (Boolean(parsed.hostname) && parsed.hostname !== 'localhost')
-    let resolved = fileURLToPath(parsed, { windows: isWindows })
-    if (
-      isWindows
-        ? resolved.length > 3 && resolved.endsWith('\\')
-        : resolved.length > 1 && resolved.endsWith('/')
-    ) {
-      resolved = resolved.slice(0, -1)
-    }
-    return /^(?:[/\\]|[A-Za-z]:[/\\])/.test(resolved) && resolved.length <= 4096 ? resolved : null
-  } catch {
-    return null
-  }
-}
-
-export function antigravitySummaryWorkspaceUriPath(raw: unknown): string | null | undefined {
-  if (!Array.isArray(raw)) {
-    return undefined
-  }
-  const decoded = new Set<string>()
-  for (const item of raw.slice(0, 16)) {
-    if (typeof item !== 'string' || !item.trim()) {
-      continue
-    }
-    const path = antigravityWorkspaceFromUri(item.trim())
-    if (!path) {
-      return null
-    }
-    decoded.add(path)
-    if (decoded.size > 1) {
-      return null
-    }
-  }
-  return decoded.size === 1 ? decoded.values().next().value : undefined
-}
-
-export function antigravityMetadataInternalConversations(metadata: string | null): Set<string> {
-  const internal = new Set<string>()
-  for (const [id, value] of entries(parse(metadata)?.conversations)) {
-    const entry = record(value)
-    const summary = record(entry?.summary)
-    if (id && id.length <= 512 && (entry?.is_internal === true || summary?.Internal === true)) {
-      internal.add(id)
-    }
-  }
-  return internal
+  const { root, separator } = antigravityRootDirWithSeparator(historyPath)
+  return `${root}${separator}conversation_summaries.db`
 }
 
 export function antigravityMetadataWorkspaces(contents: {
@@ -133,18 +80,35 @@ export function antigravityMetadataWorkspaces(contents: {
   for (const [id, value] of entries(parse(contents.metadata)?.conversations)) {
     const summary = record(record(value)?.summary)
     const projectId = summary?.ProjectID
-    const projectPath = typeof projectId === 'string' ? projectPaths.get(projectId) : undefined
-    if (projectPath !== undefined) {
-      unique(paths, id, projectPath)
+    const path = typeof projectId === 'string' ? projectPaths.get(projectId) : undefined
+    if (path !== undefined) {
+      unique(paths, id, path)
     }
     // `agy acp` chats keep no history.jsonl and share the CLI's default project, so only this
     // names their folder.
-    const uriPath = antigravitySummaryWorkspaceUriPath(summary?.WorkspaceURIs)
+    const uriPath = soleWorkspacePath(summary?.WorkspaceURIs)
     if (uriPath !== undefined) {
       unique(workspaceUriPathById, id, uriPath)
     }
   }
   return { paths, workspaceUriPathById }
+}
+
+export function soleWorkspacePath(uris: unknown): string | undefined {
+  if (!Array.isArray(uris) || uris.length !== 1 || typeof uris[0] !== 'string') {
+    return undefined
+  }
+  try {
+    const url = new URL(uris[0])
+    if (url.protocol !== 'file:') {
+      return undefined
+    }
+    // The URI carries the recording host's path style; VS Code-style serializers encode the drive colon.
+    const windows = url.host !== '' || /^\/[A-Za-z](?::|%3[Aa])(?:\/|$)/.test(url.pathname)
+    return fileURLToPath(url, { windows })
+  } catch {
+    return undefined
+  }
 }
 
 export function antigravityMetadataTitles(metadata: string | null): Map<string, string> {
@@ -162,6 +126,7 @@ export function antigravityMetadataTitles(metadata: string | null): Map<string, 
   }
   return titles
 }
+
 export async function readBoundedAntigravityIndex(
   chunks: AsyncIterable<Buffer>
 ): Promise<string | null> {

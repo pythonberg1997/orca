@@ -35,7 +35,6 @@ const READ_TIMEOUT_MS: Record<ForeignSqliteReaderKind, number> = {
   cursorProfile: 10_000,
   openCodeBinderSessions: 60_000,
   openCodePromptFailure: 2_000,
-  antigravitySummaries: 10_000,
   // Same WAL-rebuild margin as Cursor; the usage poll waits on this read.
   openCodeGoCredential: 10_000
 }
@@ -45,7 +44,6 @@ const DEFAULT_IDLE_TEARDOWN_MS: Record<ForeignSqliteReaderKind, number> = {
   // Unchanged binder polls skip the worker via file stats, so 30s covers active bursts.
   openCodeBinderSessions: 30_000,
   openCodePromptFailure: 30_000,
-  antigravitySummaries: 30_000,
   openCodeGoCredential: 30_000
 }
 const MAX_CONSECUTIVE_DEATHS = 2

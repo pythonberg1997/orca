@@ -1,5 +1,7 @@
+import { withOwnSurfacesOnly } from '../person/teammate-workspace-surfaces'
+import { windowOwns } from '../person/person-workspace-target'
 import { reconcileChatTabIdentities } from '../chat/agent-session-tab-identity'
-import { botHomeSessionId, placeBotHomeInSnapshot } from '../chat/bot-home-snapshot'
+import { placeBotHomeInSnapshot, tabListHomeSessionId } from '../chat/bot-home-snapshot'
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { preserveTerminalRetirementProofs } from '../../terminal/surface/mobile-session-terminal-retirement-proof'
 import { stampMobileSnapshotVersion } from '../publication/mobile-session-snapshot-version'
@@ -22,7 +24,6 @@ import {
   MobileSessionSyncTracker
 } from './mobile-session-sync-tracker'
 import type { OrcaRuntimeWithMergePreservedHeadlessMobileSessionTabs as MergePreservedHeadlessMobileSessionTabsMethods } from './mobile-session-preservation'
-import type { OrcaRuntimeWithStoredMobileSnapshotHasStalePreservedTab as StoredMobileSnapshotHasStalePreservedTabMethods } from './mobile-session-publication-preservation'
 import { OrcaRuntimeWithWriteOrchestrationPointerPty } from '../../orchestration/terminal-authority/write-orchestration-pointer-pty'
 import type {
   RuntimeMobileSessionTabsPublication,
@@ -30,10 +31,7 @@ import type {
 } from '../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
 import { withAcceptedBrowserPageInventory } from '../inventory/mobile-session-inventory-base'
 import type { WorkspaceSessionState } from '../../../../shared/workspace-session/workspace-session-state-types'
-import {
-  absorbHeadlessStructuredAliasSnapshots,
-  resolveLocalStructuredSessionSnapshotKey
-} from './mobile-session-structured-alias-merge'
+import { absorbHeadlessStructuredAliasSnapshots } from './mobile-session-structured-alias-merge'
 import type { MainSessionTabRows } from '../layout/main-session-tab-rows'
 
 export abstract class OrcaRuntimeWithSyncMobileSessionTabs extends OrcaRuntimeWithWriteOrchestrationPointerPty {
@@ -48,10 +46,11 @@ export abstract class OrcaRuntimeWithSyncMobileSessionTabs extends OrcaRuntimeWi
     const existing = this.mobileSessionTabsByWorktree.get(worktreeId)
     snapshot = reconcileChatTabIdentities(snapshot, existing)
     // Only a windowless host places Home; an attached window's own placer already did, and main-owned layouts are not yet covered.
+    // A teammate's own workspace has no window placer and places its reader's Home.
     const homeSessionId =
-      ORCA_LAYOUT_OWNER_IS_MAIN || this.hasAuthoritativeWindow()
+      ORCA_LAYOUT_OWNER_IS_MAIN || (windowOwns(worktreeId) && this.hasAuthoritativeWindow())
         ? null
-        : botHomeSessionId(this.store, worktreeId)
+        : tabListHomeSessionId(this.store, worktreeId)
     if (homeSessionId) {
       snapshot = placeBotHomeInSnapshot(
         snapshot,
@@ -73,27 +72,17 @@ export abstract class OrcaRuntimeWithSyncMobileSessionTabs extends OrcaRuntimeWi
       }
       snapshot = merged
     }
+    // Rule 4: a list shows only its own terminals and pages, whichever projection made it.
+    snapshot = withOwnSurfacesOnly(snapshot, this.ptysById, this)
     snapshot = preserveTerminalRetirementProofs(snapshot, existing)
     const stamped = stampMobileSnapshotVersion(snapshot, existing)
     this.mobileSessionTabsByWorktree.set(worktreeId, stamped)
     return stamped
   }
 
-  resolveLocalStructuredSessionSnapshotWorktreeId(worktreeId: string): string {
-    return resolveLocalStructuredSessionSnapshotKey(
-      this.mobileSessionTabsByWorktree,
-      (id) => this.workspaceSessions.tryGetHostId(id),
-      worktreeId
-    )
-  }
-
   protected abstract buildPreservedHeadlessMobileSessionSnapshot(
-    ...args: Parameters<
-      MergePreservedHeadlessMobileSessionTabsMethods['buildPreservedHeadlessMobileSessionSnapshot']
-    >
-  ): ReturnType<
-    MergePreservedHeadlessMobileSessionTabsMethods['buildPreservedHeadlessMobileSessionSnapshot']
-  >
+    existing: RuntimeMobileSessionTabsSnapshot
+  ): RuntimeMobileSessionTabsSnapshot | null
 
   protected abstract mergePreservedHeadlessMobileSessionTabs(
     ...args: Parameters<
@@ -112,12 +101,9 @@ export abstract class OrcaRuntimeWithSyncMobileSessionTabs extends OrcaRuntimeWi
   >
 
   protected abstract storedMobileSnapshotHasStalePreservedTab(
-    ...args: Parameters<
-      StoredMobileSnapshotHasStalePreservedTabMethods['storedMobileSnapshotHasStalePreservedTab']
-    >
-  ): ReturnType<
-    StoredMobileSnapshotHasStalePreservedTabMethods['storedMobileSnapshotHasStalePreservedTab']
-  >
+    snapshot: RuntimeMobileSessionTabsSnapshot,
+    rendererTabIdentityKeys: ReadonlySet<string>
+  ): boolean
 
   // Returns the worktrees whose stored snapshot object changed during this
   // sync, so the caller can fan out only actually-changed worktrees.
@@ -127,7 +113,8 @@ export abstract class OrcaRuntimeWithSyncMobileSessionTabs extends OrcaRuntimeWi
     resyncWorktreeIds = new Set<string>(),
     rendererGeneration?: string | null,
     publishedSnapshots?: RuntimeMobileSessionTabsPublication[],
-    onTitleAuthorityMutated?: (worktreeId: string) => void
+    onTitleAuthorityMutated?: (worktreeId: string) => void,
+    absorbedAliases?: Map<string, string[]>
   ): Set<string> {
     const changedWorktreeIds = new Set<string>()
     if (snapshots === undefined) {
@@ -138,13 +125,15 @@ export abstract class OrcaRuntimeWithSyncMobileSessionTabs extends OrcaRuntimeWi
       onTitleAuthorityMutated?.(worktreeId)
       this.acceptedRendererMobileSnapshotByWorktree.delete(worktreeId)
     }
-    const retireWorktree = (worktreeId: string): void => {
+    const retireWorktree = (worktreeId: string, notify = true): void => {
       onTitleAuthorityMutated?.(worktreeId)
       this.mobileSessionTabsByWorktree.delete(worktreeId)
       this.mobileSessionTabsAgentStatusHeartbeat.removeWorktree(worktreeId)
       deleteAccepted(worktreeId)
       this.cancelScheduledMobileSessionTabsChanged(worktreeId)
-      this.notifyMobileSessionTabsRemoved(worktreeId)
+      if (notify) {
+        this.notifyMobileSessionTabsRemoved(worktreeId)
+      }
     }
     const { acceptedSnapshots, blockedRecreatedWorktreeIds } = filterAcceptedMobileSessionSnapshots(
       {
@@ -260,7 +249,7 @@ export abstract class OrcaRuntimeWithSyncMobileSessionTabs extends OrcaRuntimeWi
         tryGetHostId: (id) => this.workspaceSessions.tryGetHostId(id)
       })
       for (const aliasId of absorbed.absorbedWorktreeIds) {
-        retireWorktree(aliasId)
+        retireWorktree(aliasId, false)
       }
       const nextSnapshot = this.mergePreservedHeadlessMobileSessionTabs(
         fencedSnapshot,
@@ -277,6 +266,9 @@ export abstract class OrcaRuntimeWithSyncMobileSessionTabs extends OrcaRuntimeWi
           ? nextSnapshot
           : { ...nextSnapshot, snapshotVersion: storedVersion }
       )
+      if (absorbed.absorbedWorktreeIds.length > 0) {
+        absorbedAliases?.set(snapshot.worktree, absorbed.absorbedWorktreeIds)
+      }
       if (!existing) {
         tracker.noteInserted()
       }
@@ -302,7 +294,8 @@ export abstract class OrcaRuntimeWithSyncMobileSessionTabs extends OrcaRuntimeWi
         ? Array.from(this.mobileSessionTabsByWorktree)
         : null
     for (const [worktreeId, existing] of unretainedEntries ?? []) {
-      if (!tracker.nextWorktrees.has(worktreeId)) {
+      // The window's graph names only its own workspaces; a teammate's is not its to drop.
+      if (!tracker.nextWorktrees.has(worktreeId) && windowOwns(worktreeId)) {
         const preserved = this.buildPreservedHeadlessMobileSessionSnapshot(existing)
         if (preserved) {
           // Equal publisher epoch and identical retained tab objects mean no content change; keep the entry to avoid no-op fanout.

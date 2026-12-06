@@ -21,12 +21,6 @@ type OpenCodePromptFailureRequest = OpenCodePromptFailureQuery & {
   kind: 'openCodePromptFailure'
 }
 
-type AntigravitySummariesRequest = {
-  id: number
-  kind: 'antigravitySummaries'
-  dbPath: string
-}
-
 type OpenCodeGoCredentialRequest = {
   id: number
   kind: 'openCodeGoCredential'
@@ -37,7 +31,6 @@ export type ForeignSqliteReaderRequest =
   | CursorProfileRequest
   | OpenCodeBinderSessionsRequest
   | OpenCodePromptFailureRequest
-  | AntigravitySummariesRequest
   | OpenCodeGoCredentialRequest
 
 export type ForeignSqliteReaderKind = ForeignSqliteReaderRequest['kind']

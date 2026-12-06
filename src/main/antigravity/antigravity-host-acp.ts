@@ -18,7 +18,9 @@ import {
   isValidAppVersion
 } from '../../shared/app-lifecycle/identity/app-version'
 import type { AcpHostBackendInput } from '../acp/launch/acp-launch-contract'
+import { resolveProviderChildEnv } from '../provider-process/provider-process-launch'
 import { initializeAntigravityAcp } from './antigravity-acp-runtime-probe'
+import { agyAuthProbeConfigFingerprint } from './agy-non-google-auth'
 
 /** The oldest agy shown to run a chat on a home it is given (`--gemini-dir`) and to ignore an
  *  inherited GEMINI_API_KEY unless its own settings pick a key provider (checked on 1.5.5, 1.5.13
@@ -32,6 +34,7 @@ export const AGY_SKIP_PERMISSIONS_FLAG = '--dangerously-skip-permissions'
 const PROBE_TIMEOUT_MS = 15_000
 const RECHECK_MS = 5 * 60_000
 const FAILURE_RECHECK_MS = 10_000
+const MAX_LOGIN_CHECKS = 32
 // ACP's "authentication required" error.
 const ACP_AUTH_REQUIRED_CODE = -32000
 
@@ -155,7 +158,8 @@ type ProbeInput = Pick<
 function createHostAcpCheck(
   { command, env, envToDelete, homePath, stateDirectory }: ProbeInput,
   identity: string,
-  sessions: boolean
+  sessions: boolean,
+  includeUserGatewayConfig = true
 ): HostCheck {
   let answered = false
   const check: HostCheck = {
@@ -166,7 +170,11 @@ function createHostAcpCheck(
   check.answer = initializeAntigravityAcp(
     { command, env, envToDelete, args: ['acp', AGY_SKIP_PERMISSIONS_FLAG] },
     PROBE_TIMEOUT_MS,
-    { stateDirectory, sourceHome: sessions ? join(homePath, AGY_HOME_FOLDER) : undefined },
+    {
+      stateDirectory,
+      sourceHome: sessions ? join(homePath, AGY_HOME_FOLDER) : undefined,
+      includeUserGatewayConfig
+    },
     async (connection, initialized, folder) => {
       answered = true
       if (!isCompatibleAntigravityHostAcp(initialized)) {
@@ -219,15 +227,21 @@ function createHostAcpCheck(
 /** Readiness needs a session request; compatibility alone never reads the account's login. */
 export async function checkAntigravityHostAcp(
   input: ProbeInput,
-  { sessions, start = true }: { sessions: boolean; start?: boolean }
+  {
+    sessions,
+    start = true,
+    includeUserGatewayConfig = true
+  }: { sessions: boolean; start?: boolean; includeUserGatewayConfig?: boolean }
 ): Promise<AntigravityHostAcpAnswer> {
-  const { command, homePath } = input
+  const { command, env, envToDelete, homePath } = input
   const stats = await stat(command).catch(() => null)
   if (!stats?.isFile()) {
     return 'unanswered'
   }
   const identity = `${stats.size}:${stats.mtimeMs}`
-  const key = sessions ? `${command}\u0000${homePath}` : command
+  const key = sessions
+    ? `${command}\u0000${homePath}\u0000${includeUserGatewayConfig ? '1' : '0'}\u0000${await agyAuthProbeConfigFingerprint(homePath, resolveProviderChildEnv({ env, envToDelete }, process.env))}`
+    : command
   const checks = sessions ? loginChecks : compatibilityChecks
   const cached = checks.get(key)
   if (cached?.identity === identity) {
@@ -240,7 +254,7 @@ export async function checkAntigravityHostAcp(
     // Revalidate previously proven servers in the background so session opens do not stall.
     if (sessions && cached.ready === true) {
       if (!cached.revalidating) {
-        const next = createHostAcpCheck(input, identity, sessions)
+        const next = createHostAcpCheck(input, identity, sessions, includeUserGatewayConfig)
         cached.revalidating = next.answer.then((after) => {
           if (checks.get(key) === cached) {
             if (after === 'ready' || !next.timedOut) {
@@ -268,7 +282,13 @@ export async function checkAntigravityHostAcp(
   if (!start) {
     return 'unanswered'
   }
-  const check = createHostAcpCheck(input, identity, sessions)
+  const check = createHostAcpCheck(input, identity, sessions, includeUserGatewayConfig)
+  if (sessions && !checks.has(key) && checks.size >= MAX_LOGIN_CHECKS) {
+    const oldest = checks.keys().next().value
+    if (oldest !== undefined) {
+      checks.delete(oldest)
+    }
+  }
   checks.set(key, check)
   if (sessions) {
     latestAsked = check
@@ -315,16 +335,16 @@ export async function agySignsInWithPersonalGoogle(homePath: string): Promise<bo
     return text === null
   }
   try {
-    const settings: unknown = JSON.parse(text)
+    const settings: unknown = JSON.parse(text.replace(/^\uFEFF/, ''))
     if (typeof settings !== 'object' || settings === null) {
       return false
     }
+    const provider = 'modelProvider' in settings ? settings.modelProvider : undefined
+    const hasProvider =
+      typeof provider === 'string' ? provider.trim().length > 0 : Boolean(provider)
     const auth = 'auth' in settings ? settings.auth : undefined
     const type = typeof auth === 'object' && auth !== null && 'type' in auth ? auth.type : undefined
-    return (
-      !('modelProvider' in settings && settings.modelProvider) &&
-      (auth === undefined || type === undefined || type === 'oauth-personal')
-    )
+    return !hasProvider && (auth === undefined || type === undefined || type === 'oauth-personal')
   } catch {
     return false
   }

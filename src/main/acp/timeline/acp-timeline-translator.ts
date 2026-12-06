@@ -120,10 +120,11 @@ export class AcpTimelineTranslator {
     clientMessageId: string,
     { stopReason, _meta }: PromptResponse,
     at: number,
-    cancel?: AcpPromptCancel
+    cancel?: AcpPromptCancel,
+    nextTurn?: string
   ): ProviderTimelineEvent[] {
-    const ending = { stopReason, at, hookBlock: this.dialect.hookBlock?.(_meta), cancel }
-    return this.finishPrompt(clientMessageId, ending)
+    const hookBlock = this.dialect.hookBlock?.(_meta)
+    return this.finishPrompt(clientMessageId, { stopReason, at, hookBlock, cancel, nextTurn })
   }
 
   /** Only agent-authored failures supply diagnostic text; connection loss is handled separately. */
@@ -287,6 +288,13 @@ export class AcpTimelineTranslator {
         tools: this.ownership.tools
       })
     )
+
+  /** The running prompt whose end abandons this request, when the agent never withdraws it. */
+  abandoningPrompt(method: string, params: unknown): string | undefined {
+    return this.dialect.requestEndsWithPrompt?.(method, params)
+      ? this.prompts.current?.clientMessageId
+      : undefined
+  }
 
   // Write failure reasons before ending the turn so their rows join it.
   private endTurn(turn: string, ending: AcpTurnEnding): ProviderTimelineEvent[] {
