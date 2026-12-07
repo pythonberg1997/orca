@@ -27170,6 +27170,10 @@
     "automaticSwitch": {
       "saveFailed": "Could not save automatic account switching",
       "title": "Switch accounts automatically"
+    },
+    "pause": {
+      "pause": "Pause",
+      "resume": "Resume"
     }
   },
   "fileSearch": {
@@ -28698,7 +28702,10 @@
     "composedChoicesNote": "{{agent}} effort and speed choices are included in the model argument.",
     "searchAgentModels": "Search {{agent}} models…",
     "searchAllModelsAndAgents": "Search all models and agents",
+    "searchAllModelsAndAgentsEllipsis": "Search all models and agents…",
     "searchAllModelsAndAgentsPlaceholder": "Search all agents & models…",
+    "clearSearch": "Clear search",
+    "legacyTag": "Legacy",
     "moreModelsWithCount": "More models ({{total}})",
     "select": "Select agent",
     "promptPlaceholder": "Add a prompt (optional): / for skills, @ for files",
