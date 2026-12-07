@@ -6139,6 +6139,7 @@
             "e4aa243f8c": "Restart daemon",
             "retry": "Retry",
             "retrying": "Retrying…",
+            "connectHost": "Connect",
             "retryUnavailable": "Retry could not reconnect yet. Try again shortly.",
             "openNewTerminal": "Open new terminal",
             "a7e2fd2699": "file an issue",
@@ -9430,8 +9431,10 @@
           "wslRetained": "Showing the worktrees Orca already knew about. They refresh when Orca sees the distro running.",
           "wslStartAndScan": "Start distro and scan",
           "wslStartAndScanHint": "Click the icon to start the distro and scan again.",
-          "wslHostsOffOpenSettings": "Open settings",
-          "wslHostsOffHint": "Orca doesn't connect this host at launch while they're off. Connect it, or turn WSL hosts back on.",
+          "wslHostStartAndReconnect": "Start distro and reconnect",
+          "wslHostStoppedHint": "Orca reconnects to this project’s WSL host once the distro runs. Click the icon to start it.",
+          "wslHostsOffConnect": "Connect",
+          "wslHostsOffConnectHint": "While they're off, Orca connects this host only when you ask. Click to connect it; this starts its distro if it's stopped.",
           "cardTitle": "Couldn't scan worktrees",
           "xcodeLicenseCause": "Accept the Xcode license to run Git.",
           "developerToolsCause": "Apple developer tools are missing.",
@@ -13762,7 +13765,8 @@
                   "statusConnected": "Connected",
                   "statusUnavailable": "Unavailable",
                   "statusNotInstalled": "Not installed",
-                  "statusNotAuthenticated": "Not authenticated"
+                  "statusNotAuthenticated": "Not authenticated",
+                  "scopeFollowsWorkspace": "Checked with the CLI on the host that runs the open workspace."
                 }
               }
             }
@@ -24317,6 +24321,12 @@
         "goneNotAdded": "Notes on {{name}} weren’t added.",
         "closeAdds": "Added to your message when you close",
         "closeAndAdd": "Close and add notes to message"
+      },
+      "media": {
+        "remoteImageCopied": "Copied URL",
+        "copyRemoteImageUrl": "Copy image URL",
+        "loadRemoteImage": "Load image",
+        "openRemoteImageInBrowser": "Open in browser"
       }
     },
     "tab": {
@@ -33163,6 +33173,15 @@
     "relayedWsl": {
       "label": "{{distro}} on {{machine}}",
       "needsUpdate": "Update Orca on {{distro}} to open its projects here"
+    }
+  },
+  "shell": {
+    "uncConfirm": {
+      "title": "Open file on network share \\\\{{host}}?",
+      "detail": "Windows may send your sign-in credentials to {{host}}. Only continue if you trust this server.",
+      "open": "Open",
+      "alwaysAllow": "Always allow {{host}}",
+      "cancel": "Cancel"
     }
   }
 }
