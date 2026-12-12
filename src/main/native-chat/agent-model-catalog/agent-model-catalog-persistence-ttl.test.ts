@@ -179,7 +179,7 @@ it('fresh persisted entry with matching inputStamp skips dueEntries and prewarm 
   const clock = { now: 1_000_000 }
 
   const first = createHarness({
-    agent: 'codex',
+    agent: 'claude',
     now: () => clock.now,
     inputStamp: () => 'stamp-v1'
   })
@@ -190,7 +190,7 @@ it('fresh persisted entry with matching inputStamp skips dueEntries and prewarm 
 
   clock.now += AGENT_MODEL_CATALOG_PERSISTENCE_TTL_MS - 1
   const second = createHarness({
-    agent: 'codex',
+    agent: 'claude',
     now: () => clock.now,
     inputStamp: () => 'stamp-v1'
   })
@@ -205,7 +205,7 @@ it('fresh persisted entry with matching inputStamp skips dueEntries and prewarm 
   await second.service.prewarm()
   expect(second.runs).toHaveLength(0)
 
-  const read = await second.service.read({ agent: 'codex', waitForListing: true })
+  const read = await second.service.read({ agent: 'claude', waitForListing: true })
   expect(read.origin).toBe('probe')
   expect(read.origin !== 'unknown' ? read.models.map((m) => m.id) : []).toEqual([
     'model-a',
@@ -213,7 +213,7 @@ it('fresh persisted entry with matching inputStamp skips dueEntries and prewarm 
   ])
   expect(second.runs).toHaveLength(0)
 
-  const unobserved = createHarness({ agent: 'codex', now: () => clock.now })
+  const unobserved = createHarness({ agent: 'claude', now: () => clock.now })
   await unobserved.store.attachPersistence(openTestPersistence(dir))
   await unobserved.service.prewarm()
   expect(unobserved.runs).toHaveLength(1)
@@ -460,7 +460,7 @@ it('renews persisted verification after half the TTL despite frequent unchanged 
   const clock = { now: 1_000_000 }
 
   const first = createHarness({
-    agent: 'codex',
+    agent: 'claude',
     now: () => clock.now,
     inputStamp: () => 'stamp-v1'
   })
@@ -477,7 +477,7 @@ it('renews persisted verification after half the TTL despite frequent unchanged 
   } as const
   for (let elapsed = 1; elapsed <= 3; elapsed += 1) {
     clock.now += hour
-    await first.store.refresh(first.fingerprint, 'codex', async (_targets, _owner, publish) => {
+    await first.store.refresh(first.fingerprint, 'claude', async (_targets, _owner, publish) => {
       publish?.(success, true)
       await first.store.flushPersistence()
       return success
@@ -492,7 +492,7 @@ it('renews persisted verification after half the TTL despite frequent unchanged 
 
   clock.now += 4 * hour
   const third = createHarness({
-    agent: 'codex',
+    agent: 'claude',
     now: () => clock.now,
     inputStamp: () => 'stamp-v1'
   })
@@ -725,6 +725,41 @@ it('preserves an inputStamp observed before hydration finishes and marks mismatc
   expect(second.runs).toHaveLength(1)
   expect(second.store.get(second.fingerprint)?.inputStamp).toBe('stamp-2')
 })
+
+it.each(['opencode', 'opencode2', 'codex'])(
+  'renews an expired %s listing across restart even when its models and config match',
+  async (agent) => {
+    const dir = await createTempStateDir()
+    let now = 1_000_000
+    const open = async () => {
+      const store = new AgentModelCatalogStore({ now: () => now })
+      const persistence = openTestPersistence(dir)
+      await store.attachPersistence(persistence)
+      store.observeInputs('workspace', 'same-config')
+      return { store, persistence }
+    }
+    const listing = async () => ({
+      origin: 'probe' as const,
+      models: models(['fixture/model']),
+      complete: true
+    })
+    const first = await open()
+    await first.store.refresh('workspace', agent, listing)
+    await first.persistence.close()
+
+    const second = await open()
+    now += 15 * 60_000 - 1
+    expect(second.store.probeDue('workspace')).toBe(false)
+    now++
+    expect(second.store.probeDue('workspace')).toBe(true)
+    await second.store.refresh('workspace', agent, listing)
+    await second.persistence.close()
+
+    const third = await open()
+    expect(third.store.probeDue('workspace')).toBe(false)
+    expect(third.store.get('workspace')?.verifiedAt).toBe(now)
+  }
+)
 
 it('close saves a catalog still waiting for its delayed write', async () => {
   const dir = await createTempStateDir()
