@@ -6,7 +6,8 @@ import path from 'node:path'
 const repoRoot = path.resolve(import.meta.dirname, '../../../..')
 
 /** Builds a single-file Swift CLI helper from native/<nativeDir>/main.swift (universal unless --single-arch). */
-export function buildSwiftCliHelper({ nativeDir, executable, argv, minimumMacOSVersion = '11.0' }) {
+// Default to 13.4 (matching mac.minimumSystemVersion); Swift 6.4 CLT dropped x86_64 pre-macOS-13 compatibility archives.
+export function buildSwiftCliHelper({ nativeDir, executable, argv, minimumMacOSVersion = '13.4' }) {
   if (process.platform !== 'darwin') {
     return
   }
