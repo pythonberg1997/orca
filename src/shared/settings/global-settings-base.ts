@@ -132,8 +132,14 @@ export type GlobalSettingsBase = AntigravityChatAuthSettings &
   FloatingWorkspaceRolloutSettings &
   WorkspaceBoardRolloutSettings &
   WslDriveLegacyGitSetting & {
-    /** Experimental: download and run Desktop helper processes via the compiled Bun AOT runtime. */
+    /** Frozen on first load. Only existing profiles retain the Skills page and sharing UI. */
+    skillsPageAvailable?: boolean
+    /** Experimental: run Desktop helper processes via the compiled Bun AOT runtime. */
     experimentalBunAotRuntime?: boolean
+    /** Recorded when a user explicitly disables Bun AOT so staged rollouts never re-enable it. */
+    experimentalBunAotRuntimeOptOut?: boolean
+    /** Channel-scoped flag set once a remote rollout policy enrolls this install so disabled profiles skip boot disk I/O. */
+    bunAotRolloutEnrolledChannels?: Partial<Record<'next' | 'stable', boolean>>
     /** Experimental: bots post Slack question cards for qualifying Needs you items. Host-owned; default off. */
     experimentalSlackQuestionCards?: boolean
   } & WslDriveRuntimeAskSetting &
