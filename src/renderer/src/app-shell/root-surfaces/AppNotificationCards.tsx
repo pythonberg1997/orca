@@ -11,6 +11,7 @@ import type { TopLevelView } from '../../../../shared/ui-chrome/ui-chrome-types'
 import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
 import { CodexSharedSettingsNoticeCard } from '../../components/terminal-pane/provider-notices/codex-settings/CodexSharedSettingsNoticeCard'
 import { AppRailIntroHost } from '../../components/app-rail/intro/AppRailIntroHost'
+import { SidebarSectionsIntroHost } from '../../components/sidebar/sections-intro/SidebarSectionsIntroHost'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { NotificationCardStack } from '../../components/notifications/NotificationCardStack'
 import { StarNagCard } from '../../components/star-nag/StarNagCard'
@@ -140,6 +141,11 @@ export function AppNotificationCards({
   return (
     <>
       {!stackIntro ? intro : null}
+      {mainWindow ? (
+        <OverlayBoundary boundaryId="overlay.sidebar-sections-intro" resetKey={activeView}>
+          <SidebarSectionsIntroHost />
+        </OverlayBoundary>
+      ) : null}
       <NotificationCardStack>
         {stackIntro ? intro : null}
         {mainWindow && chatUiHereCornerCardOpen ? (
