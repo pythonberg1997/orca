@@ -33,7 +33,6 @@ import {
 } from './antigravity-executor-error'
 import { antigravityQuotaFailure, isAntigravityQuotaNotice } from './antigravity-quota-notice'
 import { aliasAntigravityToolInputKeys } from './antigravity-tool-input-keys'
-import { antigravityCompactionReply } from './antigravity-compaction'
 import {
   ANTIGRAVITY_MODEL_VARIANT_FAMILIES,
   antigravityFamilyEfforts,
@@ -333,9 +332,10 @@ export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   gluesTextBlocks: true,
   // agy acp yields an active prompt on a concurrent session/prompt without cancelling background work.
   promptSteers: true,
+  // Custom agents can omit /compact and pass it to the model as ordinary text.
+  compactCommandIsOptional: true,
   // agy's compaction usage_update carries the summarization call's pre-compaction total.
   compactionUsageIsStale: true,
-  compactionReply: antigravityCompactionReply,
   structuredPlanTasks: true,
   familyEfforts: antigravityFamilyEfforts,
   modelVariantFamilies: ANTIGRAVITY_MODEL_VARIANT_FAMILIES,
