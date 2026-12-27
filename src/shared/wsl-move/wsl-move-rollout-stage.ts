@@ -10,7 +10,7 @@
 import type { WslHostsAutoMove } from '../remote-runtime/wsl-hosts/wsl-hosts-policy'
 
 /** The percent of installs (by their 0–99 bucket) that Stage 2 reaches; 0 is off, 100 everyone. */
-// 0 until a move keeps unsaved edits reachable in the window; back to 100 with that fix.
+// 0 in this release: its base lacks move and offline fixes that main has.
 export const WSL_MOVE_STAGE2_DEFAULT_ROLLOUT_PERCENT = 0
 
 /**
@@ -18,7 +18,7 @@ export const WSL_MOVE_STAGE2_DEFAULT_ROLLOUT_PERCENT = 0
  * same bucket, so it only ever reaches installs Stage 2 already moves for. Its kill switch is a
  * patch release setting 0.
  */
-export const WSL_BRIDGE_OFFLINE_DEFAULT_ROLLOUT_PERCENT = 25
+export const WSL_BRIDGE_OFFLINE_DEFAULT_ROLLOUT_PERCENT = 0
 
 /**
  * A finished move's retained local rows leave once their host holds the project and the
