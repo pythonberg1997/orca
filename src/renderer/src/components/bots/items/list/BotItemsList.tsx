@@ -313,6 +313,8 @@ function BotItemGroup({
   useLayoutEffect(() => {
     if (!useNeedsYouSection) {
       shownByGroup.current.set(id, open ? shownItems : [])
+    } else if (!open) {
+      shownByGroup.current.set(id, [])
     }
   }, [useNeedsYouSection, shownByGroup, id, open, shownItems])
   const section = useRef<HTMLElement | null>(null)

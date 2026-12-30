@@ -5,6 +5,7 @@ import type {
 import type { AddRepoPathOptions } from './add-repo-path-options'
 import type { WorkspaceAttachmentMutation } from '../../../../shared/workspace-attachments/workspace-attachment-mutation'
 import type { GhAccountBinding } from '../../../../shared/github/accounts/account-binding'
+import type { SetupAgentStartupPolicy } from '#shared/workspace-setup/orca-yaml-hook-types'
 import type { SshRepoReadoption } from '../../../../shared/remote-runtime/ssh/ssh-types'
 import type { FolderWorkspace } from '../../../../shared/folder-workspaces/folder-workspace-types'
 import type {
@@ -47,6 +48,11 @@ export type FolderWorkspaceDeleteOptions = {
   remove?: () => Promise<boolean>
   /** Unsaved texts the user confirmed discarding; the removal then closes them. */
   confirmedDiscards?: ConfirmedUnsavedDiscards
+  /** Rechecks a confirmed thread right before its host removes it. */
+  threadDelete?: {
+    blocked: () => Promise<boolean>
+    stillValid: () => boolean
+  }
 }
 export const ERROR_TOAST_DURATION = 60_000
 
@@ -85,6 +91,8 @@ export type RepoUpdate = Partial<
   ghAccount?: GhAccountBinding | null
   workspaceCleanupPolicy?: Repo['workspaceCleanupPolicy'] | null
   browserProfileId?: string | null
+  /** Changes this one hook setting, keeping the rest of the saved row's. */
+  setupAgentStartupPolicy?: SetupAgentStartupPolicy
   /** The import list the write started from, so main applies only its change. */
   importedExternalWorktreePathsBase?: string[]
   /** Forgotten paths a rolled-back import released, forgotten again if it un-imports them. */

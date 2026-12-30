@@ -33,12 +33,14 @@ const SQLITE_HARNESSES = new Set([
   'terminal-topology-profile-fixture',
   'last-status.test-fixtures',
   'structured-agent-session-tab-authority.test-support',
+  'teammate-tabs.test-support',
   // Opens the index read-only after the indexer closes; Bun's macOS SQLite refuses a WAL file then.
   'session-search-indexer-test-fixture',
   'session-search-index-test-fixture'
 ])
 export const SQLITE_MODULES = [
   'src/main/sqlite/sync-database',
+  'src/main/sqlite/row-cache/keyed-json-row-cache',
   'src/main/agent-hooks/server/agent-hook-server',
   'src/main/ai-vault-search/storage/session-search-schema',
   'src/main/ai-vault-search/storage/session-search-store',

@@ -179,7 +179,7 @@ export function NewWorkspaceComposerNameSection({
       {bare ? null : (
         <>
           {forkPushWarning ? (
-            <p className="flex items-start gap-1.5 text-[11px] text-yellow-600 dark:text-yellow-500">
+            <p className="flex items-start gap-1.5 text-[11px] text-status-warning">
               <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
               <span>{forkPushWarning}</span>
             </p>
