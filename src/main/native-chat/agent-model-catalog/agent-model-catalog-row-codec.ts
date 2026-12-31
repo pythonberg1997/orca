@@ -114,7 +114,8 @@ function parseModel(value: unknown): AgentSessionModelOption | null {
             .map(parseChoice)
             .filter((choice): choice is AgentSessionOptionChoice => choice !== null)
         }
-      : {})
+      : {}),
+    ...(row.ultracodeAtAnyLevel === true ? { ultracodeAtAnyLevel: true as const } : {})
   }
 }
 

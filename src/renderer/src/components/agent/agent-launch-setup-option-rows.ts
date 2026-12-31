@@ -10,6 +10,7 @@ import {
   TEXT_ACTION_DEFAULT_MODEL,
   textActionArgumentsOwnEffort
 } from '../../../../shared/agent-launch/picker/agent-launch-picker-text-action'
+import { ULTRACODE_EFFORT } from '#shared/native-chat/input/session-options/native-chat-effort-levels'
 import { withLaunchEffortDefault } from './agent-launch-setup-default-effort'
 import { terminalIgnoresEffort } from './agent-model-start-detail'
 import { translate } from '@/i18n/i18n'
@@ -41,8 +42,11 @@ type AgentLaunchSetupOptionRowsInput = {
   defaultsPending: boolean | undefined
   disabled: boolean | undefined
   argumentsKnown: boolean
-  effortDefault?: boolean
+  effortDefault?: EffortDefaultStop
 }
+
+/** Whether the levels lead with Default: always, never, or only where the model's own level is not known. */
+export type EffortDefaultStop = boolean | 'unless-known'
 
 function argumentsOwnedRow(
   id: string,
@@ -133,6 +137,10 @@ export function agentLaunchSetupOptionRows(
       const liveModel = models.find((model) => model.id === currentModel)
       const current =
         argumentsView.choices.options?.[option.id] ??
+        // Settings saved before Ultracode was a choice of its own hold it as the level.
+        (option.id === 'ultracode' && argumentsView.choices.options?.effort === ULTRACODE_EFFORT
+          ? 'true'
+          : undefined) ??
         (currentModel &&
         !defaultsPending &&
         (!draft.delegated?.includes(option.id) || option.id === 'serviceTier')
@@ -208,7 +216,23 @@ export function agentLaunchSetupOptionRows(
           }
     )
   }
-  return withLaunchEffortDefault(rows, entry, draft, t, effortDefault !== false)
+  // The live Pi session can report Off even when only Low and Medium can be set.
+  if (entry.agent === 'pi' && draft.surface === 'chat' && effortDefault === false) {
+    const current = draft.choices.options?.effort
+    const levels = models.find((model) => model.id === currentModel)?.efforts
+    if (current && levels?.length && !levels.some((level) => level.value === current)) {
+      return rows.map((row) =>
+        row.id === 'effort' && row.kind.type === 'select' && row.settable
+          ? { ...row, kind: { ...row.kind, currentValue: current, choices: levels } }
+          : row
+      )
+    }
+  }
+  const offersDefault =
+    effortDefault === 'unless-known'
+      ? !models.find((model) => model.id === currentModel)?.defaultEffort
+      : effortDefault !== false
+  return withLaunchEffortDefault(rows, entry, draft, t, offersDefault)
 }
 
 export function agentLaunchSetupCatalogState(

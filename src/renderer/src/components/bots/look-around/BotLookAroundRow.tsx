@@ -12,6 +12,7 @@ import {
 } from '../../../../../shared/bots/look-around/bot-look-around'
 import { folderWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
 import type { BotAutomationCardRow } from '../automations/bot-automation-card'
+import { botMemberReason } from '@/lib/workspace/ownership/bot-member-limit'
 import { openBotSettings } from '@/lib/bots/settings/bot-settings-open'
 import { everyText, ranText, upcomingAt } from '../automations/bot-upcoming-copy'
 import {
@@ -83,6 +84,7 @@ export function LookAroundRow({
   if (folded && !isBotRowTrouble(rowState)) {
     return null
   }
+  const canChange = botMemberReason(bot) === null
   const every = everyText(setting)
   const dueNow = !stopped && !looking && state?.dueNow === true
   // Due or looking, its next is the panel's clock standing in until the host says: no time to say.
@@ -128,26 +130,28 @@ export function LookAroundRow({
           ...(state?.lastLookedAt ? [{ text: ranText(state.lastLookedAt, now) }] : [])
         ]
       }}
-      onOpen={() => openBotSettings(bot, 'look-around')}
+      onOpen={canChange ? settings.onSelect : undefined}
       actionsShown={looking}
       actions={
-        <>
-          {setting.on ? (
-            <BotRowIconButton label={lookNow.label} disabled={looking} onClick={lookNowClicked}>
-              {looking ? (
-                <AgentWorkingSpinner
-                  size={12}
-                  classic={<LoaderCircle className="animate-spin" />}
-                />
-              ) : (
-                <RefreshCw />
-              )}
-            </BotRowIconButton>
-          ) : (
-            <PauseResumeButton item={toggle} />
-          )}
-          <BotRowMoreMenu groups={[setting.on ? [lookNow, toggle] : [toggle], [settings]]} />
-        </>
+        canChange ? (
+          <>
+            {setting.on ? (
+              <BotRowIconButton label={lookNow.label} disabled={looking} onClick={lookNowClicked}>
+                {looking ? (
+                  <AgentWorkingSpinner
+                    size={12}
+                    classic={<LoaderCircle className="animate-spin" />}
+                  />
+                ) : (
+                  <RefreshCw />
+                )}
+              </BotRowIconButton>
+            ) : (
+              <PauseResumeButton item={toggle} />
+            )}
+            <BotRowMoreMenu groups={[setting.on ? [lookNow, toggle] : [toggle], [settings]]} />
+          </>
+        ) : undefined
       }
     />
   )

@@ -1,4 +1,5 @@
 import { useSavedStartPages } from '@/components/start-page/saved-start-pages'
+import { StartPage } from '@/app-shell/workspace-creation/start-page-preload'
 import { startsNewWorkspaceByDefault } from '#shared/settings/unified-sidebar-view'
 import { buildProjectWindowComposerModalData } from '@/lib/workspace/creation/project-window-create-target'
 import { windowUsesUnifiedSidebar } from '@/lib/sidebar-section-visibility'
@@ -36,6 +37,7 @@ import {
 } from './AppWorkspaceShellLazyHosts'
 import { TitlebarLeftControls } from './chrome/TitlebarLeftControls'
 import { AppShellLeftColumn } from './chrome/AppShellLeftColumn'
+import { useHiddenPanelFocusReturn } from '@/components/tab-group/use-hidden-panel-focus-return'
 import { useRailPageFocusRecovery } from './chrome/use-rail-page-focus-recovery'
 import { RightSidebarToggle } from './chrome/RightSidebarToggle'
 import { TitlebarMainStrip } from './chrome/TitlebarMainStrip'
@@ -53,7 +55,6 @@ const WorktreeCreationPanel = lazy(
 const PendingNativeChatCreation = lazyWithLocalRetry(
   () => import('../components/worktree-creation/PendingNativeChatCreation')
 )
-const StartPage = lazy(() => import('../components/start-page/StartPage'))
 const TaskPage = lazy(() => import('../components/task-page/TaskPage'))
 const AutomationsPage = lazy(() => import('../components/automations/AutomationsPage'))
 const ActivityPrototypePage = lazy(() => import('../components/activity/ActivityPrototypePage'))
@@ -192,14 +193,15 @@ function ActivePage({
       {windowUsesUnifiedSidebar(unifiedSidebar) && startPageShown ? <StartPageSidebarTour /> : null}
       {startPages.map((page) =>
         page.resting ? null : (
-          <Suspense key={page.id} fallback={null}>
-            <StartPage
-              page={page.shown && !startPageShown ? { ...page, shown: false } : page}
-              rests={!page.shown && page.id !== warmPageId}
-              showsSetupIssues={unifiedSidebar && layout.nothingOpen}
-              reserveCollapsedSidebarHeaderSpace={layout.leftTitlebarChromeLayout.isFloating}
-            />
-          </Suspense>
+          // Not Suspense: React would hold the page back 300 ms, losing what is typed meanwhile.
+          <StartPage.WithFallback
+            key={page.id}
+            fallback={null}
+            page={page.shown && !startPageShown ? { ...page, shown: false } : page}
+            rests={!page.shown && page.id !== warmPageId}
+            showsSetupIssues={unifiedSidebar && layout.nothingOpen}
+            reserveCollapsedSidebarHeaderSpace={layout.leftTitlebarChromeLayout.isFloating}
+          />
         )
       )}
       {activeView === 'terminal' &&
@@ -229,6 +231,7 @@ export function AppWorkspaceShell(props: {
   const titlebarLeftControls = <TitlebarLeftControls layout={layout} />
   const pageColumnRef = useRef<HTMLDivElement | null>(null)
   useRailPageFocusRecovery(pageColumnRef)
+  useHiddenPanelFocusReturn()
   const titlebarMainStrip = <TitlebarMainStrip layout={layout} />
   // Keep scroll memory above sidebar view remounts to preserve list position.
   const scrollOffsetRef = useRef(0)

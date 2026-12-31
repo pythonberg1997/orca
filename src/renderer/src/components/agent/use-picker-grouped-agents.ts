@@ -12,13 +12,19 @@ const unanswered = ({ catalog, catalogRead }: AgentPickerEntry): boolean =>
   !catalog.unavailable &&
   !catalog.listingInProgress
 
+export type GroupedAgents = {
+  grouped: ReadonlySet<TuiAgent>
+  pendingGroups: ReadonlySet<TuiAgent>
+}
+
 /** The agents that get a group, decided once the first answers are in; undefined until then. */
 export function useGroupedAgents(
   entries: readonly AgentPickerEntry[],
   agent: TuiAgent | null,
-  loading: boolean
-): ReadonlySet<TuiAgent> | undefined {
-  const [grouped, setGrouped] = useState<ReadonlySet<TuiAgent>>()
+  loading: boolean,
+  listedAgents: ReadonlyMap<TuiAgent, string | undefined>
+): GroupedAgents | undefined {
+  const [frozen, setFrozen] = useState<GroupedAgents>()
   const [waited, setWaited] = useState(false)
   useEffect(() => {
     if (loading) {
@@ -27,8 +33,19 @@ export function useGroupedAgents(
     const timer = setTimeout(() => setWaited(true), SETTLE_MS)
     return () => clearTimeout(timer)
   }, [loading])
-  if (!grouped && !loading && (waited || !entries.some(unanswered))) {
-    setGrouped(agentPickerGroupedAgents(entries, agent))
+  if (!frozen && !loading && (waited || !entries.some(unanswered))) {
+    const grouped = agentPickerGroupedAgents(entries, agent)
+    const pendingGroups = new Set(
+      entries
+        .filter(
+          (entry) =>
+            grouped.has(entry.agent) &&
+            entry.catalogRead === 'pending' &&
+            !listedAgents.has(entry.agent)
+        )
+        .map((entry) => entry.agent)
+    )
+    setFrozen({ grouped, pendingGroups })
   }
-  return grouped
+  return frozen
 }
